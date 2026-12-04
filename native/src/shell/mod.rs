@@ -19,6 +19,8 @@ mod queue;
 mod remote;
 pub(crate) mod romanize;
 mod settings;
+#[cfg(target_os = "windows")]
+mod smtc_bridge;
 mod settings_integrations;
 mod settings_modules;
 mod settings_prefs;
@@ -213,6 +215,8 @@ pub struct Shell {
     images: Images,
     #[cfg(target_os = "linux")]
     mpris: mpris_bridge::MprisState,
+    #[cfg(target_os = "windows")]
+    smtc: smtc_bridge::SmtcState,
     #[cfg(target_os = "linux")]
     tray: tray_bridge::TrayState,
 }
@@ -370,6 +374,8 @@ impl Shell {
             images: Images::default(),
             #[cfg(target_os = "linux")]
             mpris: mpris_bridge::MprisState::default(),
+            #[cfg(target_os = "windows")]
+            smtc: smtc_bridge::SmtcState::default(),
             #[cfg(target_os = "linux")]
             tray: tray_bridge::TrayState::default(),
         })
@@ -468,6 +474,8 @@ impl Shell {
         self.poll_mpris();
         #[cfg(target_os = "linux")]
         self.poll_tray();
+        #[cfg(target_os = "windows")]
+        self.poll_smtc();
         // compile the full player's warp and lyrics bloom shaders only once they're actually needed
         if self.warp.is_none() && (self.full_open || self.full_progress.is_some()) {
             if let Ok(shader) = renderer.shader(gpu, include_str!("../shaders/warp.agsl")) {
@@ -779,6 +787,8 @@ impl Shell {
         self.poll_mpris();
         #[cfg(target_os = "linux")]
         self.poll_tray();
+        #[cfg(target_os = "windows")]
+        self.poll_smtc();
         let replies: Vec<Reply> = self.backend.replies().collect();
         for reply in replies {
             self.take_reply(reply);
@@ -790,6 +800,8 @@ impl Shell {
         self.sync_mpris();
         #[cfg(target_os = "linux")]
         self.sync_tray();
+        #[cfg(target_os = "windows")]
+        self.sync_smtc();
     }
 
     // the window was covered, minimised or shown again, and animated covers rest while nobody can see them
@@ -1221,6 +1233,8 @@ impl Shell {
         self.sync_mpris();
         #[cfg(target_os = "linux")]
         self.sync_tray();
+        #[cfg(target_os = "windows")]
+        self.sync_smtc();
     }
 
     // keyboard shortcuts, true when one was used
