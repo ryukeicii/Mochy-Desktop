@@ -241,6 +241,9 @@ impl Shell {
     // fresh asks youtube for a new link instead of the one it gave last time, for a retry
     fn start_index(&mut self, index: usize, fresh: bool) {
         let Some(song) = self.queue.get(index).cloned() else { return };
+        if self.alert_song.take().is_some() {
+            self.alert = None;
+        }
         self.index = index;
         self.reported = None;
         self.play.stall = None;
@@ -681,9 +684,10 @@ impl Shell {
         // a broken sound output fails every song the same way, so skipping ahead would only fail through the whole queue
         let auto_skip = !pref_bool(&self.settings, &["playback", "disableAutoSkip"], false) && !is_output_error(&message);
         if auto_skip && self.index + 1 < self.queue.len() {
+            let failed = self.index;
+            self.play_index(failed + 1);
             self.alert = Some(Alert::problem(format!("Skipped \u{201c}{title}\u{201d}"), format!("{message} The next song is playing instead."), vec![AlertAction::Retry, AlertAction::Dismiss]));
-            self.alert_song = Some(self.index);
-            self.play_index(self.index + 1);
+            self.alert_song = Some(failed);
         } else {
             self.alert = Some(Alert::problem(format!("Couldn't play \u{201c}{title}\u{201d}"), message, vec![AlertAction::Skip, AlertAction::Retry]));
             self.alert_song = Some(self.index);
