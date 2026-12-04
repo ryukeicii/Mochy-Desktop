@@ -51,7 +51,7 @@ pub(super) fn render<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
     if ui.clicked(id("int-back")) {
         shell.settings_ui.integrations.sub = None;
     }
-    for (me, sub) in [("int-open-discord", "discord"), ("int-open-lastfm", "lastfm"), ("int-open-lb", "listenbrainz")] {
+    for (me, sub) in [("int-open-discord", "discord"), ("int-open-lastfm", "lastfm"), ("int-open-lb", "listenbrainz"), ("int-open-mcp", "mcp")] {
         if ui.clicked(id(me)) {
             shell.settings_ui.integrations.sub = Some(sub);
         }
@@ -60,6 +60,7 @@ pub(super) fn render<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
         Some("discord") => discord_page(shell, ui, dirty),
         Some("lastfm") => lastfm_page(shell, ui, dirty),
         Some("listenbrainz") => listenbrainz_page(shell, ui, dirty),
+        Some("mcp") => mcp_page(shell, ui, dirty),
         _ => hub(shell, ui, dirty),
     }
 }
@@ -89,6 +90,18 @@ fn hub<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let lfm_user = pref_str(s, &["integrations", "lastfm", "user"], "").to_string();
     let lb_user = pref_str(s, &["integrations", "listenbrainz", "user"], "").to_string();
     let signed = |user: &str| if user.is_empty() { "Not connected".to_string() } else { format!("Signed in as {user}") };
+    let mcp_on = pref_bool(s, &["integrations", "mcp", "enabled"], false);
+    let (mcp_line, mcp_live) = if !mcp_on {
+        ("Off".to_string(), false)
+    } else if !shell.mcp_status.failure.is_empty() {
+        ("Listener error".to_string(), false)
+    } else if shell.mcp_status.listening {
+        let n = shell.mcp_status.clients;
+        let noun = if n == 1 { "client" } else { "clients" };
+        (format!("Listening \u{b7} {n} connected {noun}"), true)
+    } else {
+        ("Starting...".to_string(), false)
+    };
 
     let scrobble = scrobbling_on(s);
     let at = pref_f32(s, &["integrations", "scrobbleAt"], 0.5).clamp(0.3, 1.0);
@@ -114,6 +127,7 @@ fn hub<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
         .child(hub_card(ui, "int-open-discord", "share", "Discord", discord_line, discord_live))
         .child(hub_card(ui, "int-open-lastfm", "chart", "Last.fm", signed(&lfm_user), !lfm_user.is_empty()))
         .child(hub_card(ui, "int-open-lb", "music", "ListenBrainz", signed(&lb_user), !lb_user.is_empty()))
+        .child_if(!cfg!(target_os = "android"), || hub_card(ui, "int-open-mcp", "link", "Local MCP server", mcp_line, mcp_live))
         .child(section_title("Scrobbling"))
         .child(card_group().child(r_scrob).child(row_divider()).child(r_at))
         .child_opt(note)
@@ -396,6 +410,107 @@ fn listenbrainz_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
         )
     };
     col().w_full().child(back_button(ui, id("int-back"), "Integrations")).child(page_title("ListenBrainz")).child(body)
+}
+
+fn mcp_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let on = pref_bool(&shell.settings, &["integrations", "mcp", "enabled"], false);
+    let (r_on, flipped) = toggle_row(ui, id("mcp-on"), Some("link"), "Allow AI control", on);
+    if flipped {
+        set_pref(&mut shell.settings, &["integrations", "mcp", "enabled"], json!(!on));
+        *dirty = true;
+    }
+    if ui.clicked(id("mcp-retry")) {
+        shell.backend.mcp_restart();
+    }
+    if ui.clicked(id("mcp-advanced")) {
+        shell.mcp_advanced = !shell.mcp_advanced;
+    }
+
+    let exe = std::env::current_exe().ok();
+    if ui.clicked(id("mcp-prompt")) {
+        if let Some(ref p) = exe {
+            if crate::system::copy_text(mochy_core::mcp::mcp_setup_prompt(p)) {
+                shell.toast("Setup prompt copied.".into());
+            }
+        }
+    }
+    if ui.clicked(id("mcp-json")) {
+        if let Some(ref p) = exe {
+            if crate::system::copy_text(mochy_core::mcp::mcp_config_json(p)) {
+                shell.toast("JSON config copied.".into());
+            }
+        }
+    }
+
+    let mut page = col()
+        .w_full()
+        .gap(10.0)
+        .child(back_button(ui, id("int-back"), "Integrations"))
+        .child(page_title("Local MCP server"))
+        .child(
+            text(
+                "Expose a local Model Context Protocol (MCP) endpoint so AI assistants like Claude, Cursor, or Antigravity can search, manage your queue, and control playback.",
+                font(13.0, TEXT_SECONDARY).line_height(1.45),
+            )
+            .margin(0.0, 0.0, 6.0, 4.0),
+        )
+        .child(card_group().child(r_on));
+
+    if on {
+        let st = &shell.mcp_status;
+        let status_line = if !st.failure.is_empty() {
+            format!("Could not listen for MCP clients: {}", st.failure)
+        } else if st.listening {
+            let noun = if st.clients == 1 { "client" } else { "clients" };
+            format!("Listening \u{b7} {} connected {}", st.clients, noun)
+        } else {
+            "Starting local MCP listener...".to_string()
+        };
+        let mut status_card = card_group()
+            .pad(14.0, 14.0, 14.0, 14.0)
+            .gap(8.0)
+            .child(text(status_line, bold(13.5, TEXT)));
+
+        if !st.failure.is_empty() {
+            status_card = status_card.child(row().child(action_pill(ui, id("mcp-retry"), "Retry", false, false)));
+        }
+        if !st.last_tool.is_empty() {
+            let suffix = if st.last_failed { " (failed)" } else { "" };
+            status_card = status_card.child(text(
+                format!("Last agent action \u{b7} {}{} \u{b7} {}", st.last_tool, suffix, st.last_at_hms),
+                font(12.5, TEXT_SECONDARY),
+            ));
+        }
+
+        let adv_label = if shell.mcp_advanced { "Hide advanced" } else { "Advanced" };
+        let buttons = row()
+            .gap(8.0)
+            .child(action_pill(ui, id("mcp-prompt"), "Copy setup prompt", false, true))
+            .child(action_pill(ui, id("mcp-advanced"), adv_label, false, false));
+
+        let mut setup_card = card_group()
+            .pad(14.0, 14.0, 14.0, 14.0)
+            .gap(10.0)
+            .child(text(
+                "All requests stay local on your machine. Paste the setup prompt into your AI assistant and keep Mochy Desktop open while connected.",
+                font(12.5, TEXT_SECONDARY).line_height(1.4),
+            ))
+            .child(buttons);
+
+        if shell.mcp_advanced {
+            let cfg = exe
+                .as_deref()
+                .map(mochy_core::mcp::mcp_config_json)
+                .unwrap_or_else(|| "Could not find Mochy Desktop's executable path.".into());
+            setup_card = setup_card
+                .child(text(cfg, font(12.0, TEXT).line_height(1.35)))
+                .child(row().child(action_pill(ui, id("mcp-json"), "Copy JSON config", false, false)));
+        }
+
+        page = page.child(status_card).child(setup_card);
+    }
+
+    page
 }
 
 // what the sign-ins answered, saved into settings

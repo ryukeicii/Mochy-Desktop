@@ -4,6 +4,15 @@ version = "1.0.5"
 description = "Mochy Music, drawn natively on the gpu instead of in a webview"
 authors = ["Mochy"]
 edition = "2021"
+default-run = "mochy-native"
+
+[[bin]]
+name = "mochy-native"
+path = "src/main.rs"
+
+[[bin]]
+name = "mochy-mcp"
+path = "src/bin/mochy_mcp.rs"
 
 [dependencies]
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "glsl", "naga-ir", "metal", "vulkan", "dx12"] }

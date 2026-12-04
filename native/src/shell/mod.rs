@@ -6,6 +6,7 @@ mod integrations;
 mod lyrics;
 mod lyrics_anim;
 mod lyrics_menu;
+mod mcp;
 #[cfg(target_os = "linux")]
 mod mpris_bridge;
 mod onboarding;
@@ -120,6 +121,8 @@ pub struct Shell {
     pub(crate) update: update::UpdateState,
     pub(crate) profiles: profiles::ProfilesUi,
     pub(crate) modules: settings_modules::ModulesUi,
+    pub(crate) mcp_status: mochy_core::mcp::McpStatus,
+    pub(crate) mcp_advanced: bool,
     // the lyrics source people picked for this song (none is automatic), and which sources have lyrics for it
     pub(crate) lyrics_source: Option<LyricsProvider>,
     pub(crate) lyrics_found: Option<(String, Vec<(LyricsProvider, i32)>)>,
@@ -299,6 +302,8 @@ impl Shell {
             integrations: Integrations::default(),
             update: update::UpdateState::default(),
             modules: settings_modules::ModulesUi::default(),
+            mcp_status: mochy_core::mcp::McpStatus::default(),
+            mcp_advanced: false,
             profiles: {
                 let mut p = profiles::ProfilesUi::default();
                 p.load();
@@ -617,6 +622,7 @@ impl Shell {
             }
         }
         self.take_side_replies();
+        self.pump_mcp();
     }
 
     // one answer from the backend that doesn't need the gpu, the ones that do wait for the next drawn frame
@@ -690,6 +696,9 @@ impl Shell {
             Reply::Modules(list) => {
                 self.modules.adding = false;
                 self.modules.list = list;
+            }
+            Reply::McpStatus(status) => {
+                self.mcp_status = status;
             }
             Reply::Search { query, filter, result } => self.search.accept(query, filter, result),
             Reply::SearchMore { query, filter, result } => self.search.accept_more(query, filter, result),
@@ -784,6 +793,7 @@ impl Shell {
             self.take_reply(reply);
         }
         self.take_side_replies();
+        self.pump_mcp();
         self.tick_playback(time);
         self.tick_clock(time);
         #[cfg(target_os = "linux")]
