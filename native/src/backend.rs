@@ -1575,16 +1575,24 @@ fn start_module_stream(innertube: &Arc<InnerTube>, song_id: &str, found: modules
     Playable { buffer, duration: None, loudness_db: None, meta }
 }
 
+fn classify_stream_error(reason: &str) -> String {
+    let lower = reason.to_lowercase();
+    if lower.contains("sign in") || lower.contains("age") || lower.contains("login_required") {
+        return "YouTube wants you signed in to play this one, so it was skipped.".into();
+    }
+    if lower.contains("network error") || lower.contains("dns") || lower.contains("timed out") {
+        return "Couldn't reach YouTube. Check your connection and try again.".into();
+    }
+    "YouTube wouldn't hand over this song. Try again in a moment.".into()
+}
+
 // asks youtube where the song lives and starts downloading it, answering as soon as the first bytes can
 async fn start_stream(innertube: &Arc<InnerTube>, song_id: &str, high_quality: bool) -> Result<Playable, String> {
     // youtube's player answer sometimes never comes, and past this saying so beats a song that silently never starts
     let asked = tokio::time::timeout(STREAM_TIMEOUT, innertube.stream(song_id, high_quality)).await;
     let info = match asked {
         Ok(Ok(info)) => info,
-        Ok(Err(reason)) if reason.to_lowercase().contains("sign in") || reason.to_lowercase().contains("age") => {
-            return Err("YouTube wants you signed in to play this one, so it was skipped.".into());
-        }
-        Ok(Err(_)) => return Err("YouTube wouldn't hand over this song. Try again in a moment.".into()),
+        Ok(Err(reason)) => return Err(classify_stream_error(&reason)),
         Err(_) => return Err("YouTube took too long to answer. Check your connection and try again.".into()),
     };
     if info.codec != "AAC" {
@@ -1831,5 +1839,21 @@ mod tests {
         let fit_px = cover_pixels(&bytes, 160, 160, 0.0, false, true).unwrap();
         assert_eq!((fit_px.width, fit_px.height), (160, 160));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stream_error_messages_distinguish_network_from_youtube() {
+        assert_eq!(
+            classify_stream_error("VISIONOS: Network error: error sending request"),
+            "Couldn't reach YouTube. Check your connection and try again."
+        );
+        assert_eq!(
+            classify_stream_error("VISIONOS: LOGIN_REQUIRED"),
+            "YouTube wants you signed in to play this one, so it was skipped."
+        );
+        assert_eq!(
+            classify_stream_error("VISIONOS: only serves the start of the song"),
+            "YouTube wouldn't hand over this song. Try again in a moment."
+        );
     }
 }
