@@ -1,0 +1,126 @@
+name: Build Arch package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (optional; leading v is allowed)
+        required: false
+        default: ""
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-arch-package:
+    runs-on: ubuntu-22.04
+    env:
+      NFPM_VERSION: 2.49.0
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libvulkan-dev \
+            pkg-config build-essential
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build Linux binary
+        working-directory: native
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
+        run: cargo build --release
+
+      - name: Resolve package version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            raw="$REF_NAME"
+          elif [ -n "$INPUT_VERSION" ]; then
+            raw="$INPUT_VERSION"
+          else
+            raw="0.1.0-dev.${RUN_NUMBER}"
+          fi
+          echo "VERSION=${raw#v}" >> "$GITHUB_ENV"
+
+      - name: Prepare Arch package files
+        shell: bash
+        run: |
+          mkdir -p build/linux dist/arch
+          install -m 755 native/target/release/mochy-native build/linux/mochy
+          install -m 644 native/assets/app-icons/icon.png build/linux/mochy.png
+          cat > build/linux/mochy.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Mochy
+          Comment=Native desktop music player
+          Exec=mochy
+          Icon=mochy
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Audio;Music;Player;
+          StartupWMClass=mochy
+          EOF
+
+      - name: Install nfpm
+        shell: bash
+        run: |
+          base="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          file="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "$base/$file"
+          curl -sSfLO "$base/checksums.txt"
+          grep " $file\\$" checksums.txt | sha256sum -c -
+          tar -xzf "$file" nfpm
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Package Arch Linux package
+        run: nfpm package --config scripts/nfpm.yaml --packager archlinux --target dist/arch/
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochy-arch-${{ github.run_number }}
+          path: dist/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  check-arch-package:
+    needs: build-arch-package
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Download Arch package
+        uses: actions/download-artifact@v4
+        with:
+          name: mochy-arch-${{ github.run_number }}
+          path: packages
+
+      - name: Install and check package
+        run: |
+          pacman -Syu --noconfirm
+          pacman -U --noconfirm packages/*.pkg.tar.zst
+          test -x /usr/bin/mochy
+          test -f /usr/share/applications/mochy.desktop
+          test -f /usr/share/pixmaps/mochy.png
+          if ldd /usr/bin/mochy 2>&1 | grep 'not found'; then exit 1; fi
