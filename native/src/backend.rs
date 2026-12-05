@@ -125,6 +125,7 @@ pub enum Reply {
     ArtistEditorial { id: String, apple: Option<crate::canvas::ArtistEditorial> },
     Profiles(ProfileNews),
     Modules(Vec<Module>),
+    McpStatus(mochy_core::mcp::McpStatus),
     ArtistClip { id: String, clip: Option<PathBuf> },
     SongAbout { song_id: String, about: mochy_core::song_about::SongAbout },
     VideoStream { song_id: String, stream: Option<mochy_core::youtube::models::VideoStreamInfo> },
@@ -296,6 +297,7 @@ enum Request {
     SongAbout(SongItem),
     VideoStream { song: SongItem, high_quality: bool },
     DownloadUpdate(Release),
+    McpRestart,
 }
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -306,6 +308,7 @@ pub struct Backend {
     replies: mpsc::Receiver<Reply>,
     library_replies: mpsc::Receiver<LibraryReply>,
     link_replies: mpsc::Receiver<LinkReply>,
+    mcp_commands: mpsc::Receiver<crate::mcp::McpCommand>,
 }
 
 impl Backend {
@@ -322,6 +325,7 @@ impl Backend {
         let (outgoing, replies) = mpsc::channel();
         let (lib_outgoing, library_replies) = mpsc::channel();
         let (link_outgoing, link_replies) = mpsc::channel();
+        let (mcp_tx, mcp_commands) = mpsc::channel();
         let req_loop = requests.clone();
         std::thread::Builder::new()
             .name("mochy-backend".into())
@@ -375,6 +379,14 @@ impl Backend {
 
                     // send initial settings and link state right away
                     let initial_settings = library.get_settings().await;
+                    let mcp_host = Arc::new(tokio::sync::Mutex::new(crate::mcp::McpHost::new(
+                        innertube.clone(),
+                        library.clone(),
+                        mcp_tx.clone(),
+                        outgoing.clone(),
+                        wake.clone(),
+                    )));
+                    mcp_host.lock().await.sync(crate::mcp::mcp_enabled(&initial_settings)).await;
                     let _ = outgoing.send(Reply::Settings(initial_settings.clone()));
                     let _ = link_outgoing.send(LinkReply::State(link.state().await));
                     wake();
@@ -396,6 +408,7 @@ impl Backend {
                         let mods = mods.clone();
                         let recommender = recommender.clone();
                         let image_gate = image_gate.clone();
+                        let mcp_host = mcp_host.clone();
                         let (innertube, lyrics, library, local, link, outgoing, lib_outgoing, link_outgoing, wake) = (
                             innertube.clone(),
                             lyrics.clone(),
@@ -624,6 +637,7 @@ impl Backend {
                                         local.rescan(saved.shared_folders.clone()).await;
                                         let _ = link_outgoing.send(LinkReply::State(link.state().await));
                                     }
+                                    mcp_host.lock().await.sync(crate::mcp::mcp_enabled(&saved)).await;
                                     Some(Reply::Settings(saved))
                                 }
                                 Request::StorageStats => Some(Reply::Storage(compute_storage(&library, &local).await)),
@@ -969,6 +983,12 @@ impl Backend {
                                 Request::ListenbrainzCheck(token) => {
                                     Some(Reply::Integration(IntegrationNews::ListenbrainzChecked(scrobble::listenbrainz_user(&innertube.http, &token).await)))
                                 }
+                                Request::McpRestart => {
+                                    let current = library.get_settings().await;
+                                    mcp_host.lock().await.stop();
+                                    mcp_host.lock().await.sync(crate::mcp::mcp_enabled(&current)).await;
+                                    None
+                                }
                             };
                             if let Some(reply) = reply {
                                 if outgoing.send(reply).is_ok() {
@@ -981,7 +1001,7 @@ impl Backend {
             })
             .map_err(|e| format!("Couldn't start the background worker ({e})."))?;
         let discord = Discord::start(option_env!("DISCORD_CLIENT_ID").unwrap_or_default().to_string());
-        Ok(Self { requests, discord, replies, library_replies, link_replies })
+        Ok(Self { requests, discord, replies, library_replies, link_replies, mcp_commands })
     }
 
     pub fn home(&self) {
@@ -1272,6 +1292,14 @@ impl Backend {
 
     pub fn link_replies(&self) -> mpsc::TryIter<'_, LinkReply> {
         self.link_replies.try_iter()
+    }
+
+    pub fn mcp_commands(&self) -> mpsc::TryIter<'_, crate::mcp::McpCommand> {
+        self.mcp_commands.try_iter()
+    }
+
+    pub fn mcp_restart(&self) {
+        let _ = self.requests.send(Request::McpRestart);
     }
 }
 

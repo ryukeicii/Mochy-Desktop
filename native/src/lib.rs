@@ -7,6 +7,7 @@ mod gfx;
 #[cfg(target_os = "linux")]
 mod gnome_panel;
 mod images;
+mod mcp;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod pages;
@@ -97,9 +98,20 @@ fn map_scroll_delta(delta: MouseScrollDelta, scale: f64, linux: bool) -> (f32, f
 }
 
 // the desktop start: the checks and headless modes first, then the window
+pub fn run_mcp_bridge() -> Result<(), String> {
+    mcp::run_cli_bridge()
+}
+
 pub fn run() {
     tune_allocator();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--mcp") {
+        if let Err(e) = mcp::run_cli_bridge() {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let gpu_prefs = gfx::GpuPrefs::from_args(&args);
     if args.iter().any(|a| a == "--audio-check") {
         if let Err(e) = audio_check(&gpu_prefs) {
