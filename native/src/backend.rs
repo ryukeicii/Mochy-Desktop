@@ -268,6 +268,7 @@ enum Request {
     LinkUpdateDevice { id: String, patch: Value },
     LinkUnlink(String),
     LinkSync(String),
+    LinkSyncProfile(String),
     LinkRemoteStart(String),
     LinkRemoteStop,
     LinkRemoteWatch(bool),
@@ -365,6 +366,19 @@ impl Backend {
                             }
                             "settings://changed" => {
                                 let _ = ev_req.send(Request::GetSettings);
+                            }
+                            "link://synced" => {
+                                if let Some(id) = payload.get("id").and_then(|v| v.as_str()).map(str::to_string) {
+                                    let ok = payload.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                                    let result = if ok {
+                                        Ok(payload.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string())
+                                    } else {
+                                        Err(payload.get("error").and_then(|v| v.as_str()).unwrap_or("Sync failed").to_string())
+                                    };
+                                    let _ = ev_link.send(LinkReply::SyncResult { id, result });
+                                    let _ = ev_req.send(Request::LinkState);
+                                    ev_wake();
+                                }
                             }
                             _ => {}
                         }
@@ -714,6 +728,12 @@ impl Backend {
                                     let _ = link_outgoing.send(LinkReply::SyncResult { id, result });
                                     let _ = link_outgoing.send(LinkReply::State(link.state().await));
                                     let _ = lib_outgoing.send(LibraryReply::Snapshot(library.snapshot().await));
+                                    wake();
+                                    None
+                                }
+                                Request::LinkSyncProfile(id) => {
+                                    let _ = link.sync_profile_from_device(&id).await;
+                                    let _ = link_outgoing.send(LinkReply::State(link.state().await));
                                     wake();
                                     None
                                 }
@@ -1139,6 +1159,10 @@ impl Backend {
 
     pub fn link_sync(&self, id: String) {
         let _ = self.requests.send(Request::LinkSync(id));
+    }
+
+    pub fn link_sync_profile(&self, id: String) {
+        let _ = self.requests.send(Request::LinkSyncProfile(id));
     }
 
     pub fn link_remote_start(&self, id: String) {

@@ -81,11 +81,18 @@ pub(crate) struct OnboardingUi {
     username_seeded: bool,
     avatar_path: Option<String>,
     avatar_tex: Option<ImageId>,
+    stale_avatar_tex: Option<ImageId>,
     avatar_rx: Option<mpsc::Receiver<Option<PathBuf>>>,
     // phone sync tracking
     sync_started_at: Option<f32>,
     sync_finished: bool,
     known_devices: usize,
+    // inline manual/nearby pairing inside the Connect modal
+    manual_open: bool,
+    manual_addr: String,
+    manual_code: String,
+    peer_code: String,
+    pub pair_note: Option<(String, bool)>,
     // welcome swipe gesture state
     swipe_drag_x: Option<f32>,
     swipe_progress: f32,
@@ -112,10 +119,16 @@ impl Default for OnboardingUi {
             username_seeded: false,
             avatar_path: None,
             avatar_tex: None,
+            stale_avatar_tex: None,
             avatar_rx: None,
             sync_started_at: None,
             sync_finished: false,
             known_devices: 0,
+            manual_open: false,
+            manual_addr: String::new(),
+            manual_code: String::new(),
+            peer_code: String::new(),
+            pair_note: None,
             swipe_drag_x: None,
             swipe_progress: 0.0,
             swipe_vel: 0.0,
@@ -181,7 +194,13 @@ impl OnboardingUi {
             if let Some(av) = self.avatar_tex.take() {
                 renderer.remove_image(av);
             }
+            if let Some(av) = self.stale_avatar_tex.take() {
+                renderer.remove_image(av);
+            }
             return;
+        }
+        if let Some(stale) = self.stale_avatar_tex.take() {
+            renderer.remove_image(stale);
         }
         if self.girl.is_none() {
             self.girl = GirlTextures::load(gpu, renderer);
@@ -210,12 +229,38 @@ impl OnboardingUi {
         }
     }
 
-    pub(crate) fn on_paired(&mut self, dev_id: String, backend: &crate::backend::Backend) {
+    pub(crate) fn sync_profile_from_settings(&mut self, settings: &mochy_core::library::AppSettings) {
+        let name = profile_name(settings);
+        if !name.is_empty() && (self.username.trim().is_empty() || self.phone_modal == PhoneModal::Syncing || !self.username_seeded) {
+            self.username = name;
+            self.username_seeded = true;
+        }
+        let next_avatar = profile_avatar_path(settings);
+        if next_avatar.is_some() && next_avatar != self.avatar_path {
+            self.avatar_path = next_avatar;
+            if let Some(old) = self.avatar_tex.take() {
+                self.stale_avatar_tex = Some(old);
+            }
+        }
+    }
+
+    pub(crate) fn on_paired(&mut self) {
         if self.open && self.phone_modal == PhoneModal::Connect {
             self.phone_modal = PhoneModal::Syncing;
             self.modal_at = None;
             self.sync_started_at = None;
             self.sync_finished = false;
+            self.pair_note = None;
+        }
+    }
+
+    pub(crate) fn start_syncing_existing(&mut self, dev_id: String, backend: &crate::backend::Backend) {
+        if self.open && self.phone_modal == PhoneModal::Connect {
+            self.phone_modal = PhoneModal::Syncing;
+            self.modal_at = None;
+            self.sync_started_at = None;
+            self.sync_finished = false;
+            self.pair_note = None;
             backend.link_sync(dev_id);
         }
     }
@@ -281,10 +326,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         let count = shell.link_state.as_ref().map(|s| s.devices.len()).unwrap_or(0);
         if count > shell.onboarding.known_devices {
             shell.onboarding.known_devices = count;
-            if let Some(dev) = shell.link_state.as_ref().and_then(|s| s.devices.last()) {
-                let dev_id = dev.id.clone();
-                shell.onboarding.on_paired(dev_id, &shell.backend);
-            }
+            shell.onboarding.on_paired();
         }
     }
 
@@ -333,6 +375,7 @@ fn finish_onboarding(shell: &mut Shell) {
     let name = shell.onboarding.username.trim().to_string();
     set_pref(&mut shell.settings, &["onboarding", "completed"], json!(true));
     if !name.is_empty() {
+        shell.settings.profile_name = name.clone();
         set_pref(&mut shell.settings, &["profile", "name"], json!(name.clone()));
         shell.home.set_greeting_name(&name);
     }
@@ -530,8 +573,8 @@ fn draw_phone_modal(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syst
     scene.fill(full, 0.0, Color::BLACK.with_alpha(0.68 * pop));
     ui.render(scene, text_system, div().id(id("ob-modal-scrim")).w_full().h_full(), full);
 
-    let card_w = (full.w - 140.0).clamp(640.0, 960.0);
-    let card_h = (full.h - 140.0).clamp(440.0, 580.0);
+    let card_w = (full.w - 120.0).clamp(680.0, 960.0);
+    let card_h = (full.h - 110.0).clamp(480.0, 620.0);
     let card_rect = Rect::new((full.w - card_w) * 0.5, (full.h - card_h) * 0.5, card_w, card_h);
 
     let close_id = id("ob-modal-close");
@@ -579,6 +622,21 @@ fn phone_silhouette<'a>() -> El<'a> {
         .child(icon("mochy", 22.0, Color::hex(0x1a1a1d)))
 }
 
+fn modal_action_pill<'a>(ui: &mut Ui, me: crate::ui::Id, label: &'static str) -> El<'a> {
+    let h = hover(ui, me);
+    let s = bounce(ui, me, 1.03, 0.96);
+    row()
+        .id(me)
+        .h(38.0)
+        .px(16.0)
+        .radius(19.0)
+        .center()
+        .no_shrink()
+        .bg(Color::WHITE.with_alpha(0.88 + 0.12 * h))
+        .scale(s)
+        .child(text(label, bold(13.0, Color::hex(0x111113))))
+}
+
 fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool) -> El<'a> {
     let tog_id = id("ob-sync-local");
     if ui.clicked(tog_id) {
@@ -587,7 +645,12 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
     }
     let th = hover(ui, tog_id);
 
-    let code_str = if let Some(p) = shell.link_state.as_ref().and_then(|s| s.pairing.as_ref()) {
+    let state = shell.link_state.clone();
+    let pairing = state.as_ref().and_then(|s| s.pairing.clone());
+    let nearby_peer = state.as_ref().and_then(|s| s.nearby.first().cloned());
+    let existing_dev = state.as_ref().and_then(|s| s.devices.first().cloned());
+
+    let code_str = if let Some(p) = &pairing {
         p.code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join("  ")
     } else if shell.onboarding.pinned {
         "2  4  2  1  4  5".to_string()
@@ -596,16 +659,166 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
         format!("•  •  •  •  •  {}", if pulse == 0 { "•" } else { "◦" })
     };
 
+    let addr_hint = pairing
+        .as_ref()
+        .map(|p| match &p.address {
+            Some(ip) => format!("{}  ·  {}:{}", p.name, ip, p.port),
+            None => format!("{}  ·  port {}", p.name, p.port),
+        })
+        .or_else(|| {
+            shell
+                .link_state
+                .as_ref()
+                .and_then(|s| s.address.as_ref().map(|ip| format!("{}  ·  {}:{}", s.name, ip, mochy_core::link::PAIR_PORT)))
+                .or_else(|| mochy_core::link::local_address().map(|ip| format!("This PC  ·  {ip}:{}", mochy_core::link::PAIR_PORT)))
+        });
+
+    if let Some(dev) = &existing_dev {
+        if ui.clicked(id("ob-sync-existing")) {
+            let dev_id = dev.id.clone();
+            shell.onboarding.start_syncing_existing(dev_id, &shell.backend);
+        }
+    }
+
+    if ui.clicked(id("ob-manual-toggle")) {
+        shell.onboarding.manual_open = !shell.onboarding.manual_open;
+        if shell.onboarding.manual_open && shell.onboarding.manual_addr.trim().is_empty() {
+            if let Some(gw) = state.as_ref().and_then(|s| s.gateway.as_ref()) {
+                shell.onboarding.manual_addr = format!("{gw}:{}", mochy_core::link::PAIR_PORT);
+            }
+        }
+    }
+
+    let nearby_row = nearby_peer.map(|peer| {
+        let (code_el, _, sub) = text_field(
+            ui,
+            id("ob-peer-code"),
+            &mut shell.onboarding.peer_code,
+            TextFieldOpts {
+                placeholder: "Code",
+                max_len: 6,
+                digits_only: true,
+                height: 38.0,
+                radius: 19.0,
+                font_size: 13.5,
+                tracking: 0.1,
+                ..TextFieldOpts::default()
+            },
+        );
+        let pair_btn = id("ob-peer-pair");
+        let code_now = shell.onboarding.peer_code.trim().to_string();
+        if (sub || ui.clicked(pair_btn)) && code_now.len() == 6 {
+            shell.onboarding.pair_note = Some((format!("Pairing with {}...", peer.name), false));
+            shell.backend.link_pair(Some(peer.id.clone()), None, code_now);
+        }
+        row()
+            .w_full()
+            .pad(10.0, 14.0, 10.0, 14.0)
+            .gap(10.0)
+            .radius(18.0)
+            .align_center()
+            .bg(PILL_BG)
+            .stroke(1.0, Color::WHITE.with_alpha(0.08))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(text(format!("Found {}", peer.name), bold(13.5, TEXT).lines(1)))
+                    .child(text(format!("{}:{}", peer.host, peer.port), font(11.0, TEXT_SECONDARY))),
+            )
+            .child(div().w(104.0).no_shrink().child(code_el))
+            .child(modal_action_pill(ui, pair_btn, "Pair"))
+    });
+
+    let existing_row = existing_dev.as_ref().map(|dev| {
+        row()
+            .w_full()
+            .pad(10.0, 14.0, 10.0, 14.0)
+            .gap(10.0)
+            .radius(18.0)
+            .align_center()
+            .bg(PILL_BG)
+            .stroke(1.0, Color::WHITE.with_alpha(0.08))
+            .child(text(format!("Already paired: {}", dev.name), bold(13.5, TEXT).lines(1)).grow(1.0).min_w(0.0))
+            .child(modal_action_pill(ui, id("ob-sync-existing"), "Sync now"))
+    });
+
+    let manual_link_h = hover(ui, id("ob-manual-toggle"));
+    let manual_toggle = row()
+        .id(id("ob-manual-toggle"))
+        .self_start()
+        .py(4.0)
+        .child(text(
+            if shell.onboarding.manual_open { "Hide manual IP" } else { "Enter phone IP instead" },
+            bold(12.5, Color::WHITE.with_alpha(0.56 + 0.36 * manual_link_h)),
+        ));
+
+    let manual_form = if shell.onboarding.manual_open {
+        let (addr_el, _, sub1) = text_field(
+            ui,
+            id("ob-manual-addr"),
+            &mut shell.onboarding.manual_addr,
+            TextFieldOpts {
+                placeholder: "192.168.1.42:47802",
+                max_len: 64,
+                height: 38.0,
+                radius: 19.0,
+                font_size: 13.0,
+                ..TextFieldOpts::default()
+            },
+        );
+        let (code_el, _, sub2) = text_field(
+            ui,
+            id("ob-manual-code"),
+            &mut shell.onboarding.manual_code,
+            TextFieldOpts {
+                placeholder: "Code",
+                max_len: 6,
+                digits_only: true,
+                height: 38.0,
+                radius: 19.0,
+                font_size: 13.5,
+                tracking: 0.1,
+                ..TextFieldOpts::default()
+            },
+        );
+        if sub1 || sub2 || ui.clicked(id("ob-manual-go")) {
+            let addr = shell.onboarding.manual_addr.trim().to_string();
+            let code = shell.onboarding.manual_code.trim().to_string();
+            if addr.is_empty() || code.len() != 6 {
+                shell.onboarding.pair_note = Some(("Enter both phone IP and 6-digit code.".into(), true));
+            } else {
+                shell.onboarding.pair_note = Some((format!("Connecting to {addr}..."), false));
+                shell.backend.link_pair(None, Some(addr), code);
+            }
+        }
+        Some(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(div().grow(1.0).min_w(0.0).child(addr_el))
+                .child(div().w(96.0).no_shrink().child(code_el))
+                .child(modal_action_pill(ui, id("ob-manual-go"), "Link")),
+        )
+    } else {
+        None
+    };
+
+    let note_el = shell.onboarding.pair_note.as_ref().map(|(msg, err)| {
+        text(msg.clone(), font(12.0, if *err { Color::hex(0xff6b6b) } else { TEXT_SECONDARY }))
+    });
+
     let options_pill = row()
         .id(tog_id)
-        .h(52.0)
-        .px(18.0)
-        .gap(16.0)
-        .radius(18.0)
+        .h(48.0)
+        .px(16.0)
+        .gap(14.0)
+        .radius(16.0)
         .align_center()
         .bg(Color::rgba(PILL_BG.r + 0.03 * th, PILL_BG.g + 0.03 * th, PILL_BG.b + 0.03 * th, 1.0))
         .stroke(1.0, Color::WHITE.with_alpha(0.08))
-        .child(text("Sync local & downloaded too", bold(14.5, Color::WHITE.with_alpha(0.84))))
+        .child(text("Sync local & downloaded too", bold(14.0, Color::WHITE.with_alpha(0.84))))
         .child(toggle_switch(ui, tog_id, shell.settings.share_local_files));
 
     let left = col()
@@ -615,15 +828,20 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
         .justify_between()
         .child(
             col()
-                .gap(14.0)
+                .gap(10.0)
                 .child(phone_silhouette())
-                .child(text("Lets connect to\nyour phone", bold(32.0, TEXT).tracking(-0.025).line_height(1.12)))
-                .child(text("open Settings → Device integration → Add device", font(14.5, TEXT_SECONDARY))),
+                .child(text("Lets connect to\nyour phone", bold(30.0, TEXT).tracking(-0.025).line_height(1.12)))
+                .child(text("open Settings → Device integration → Add device", font(13.5, TEXT_SECONDARY)))
+                .child_opt(existing_row)
+                .child_opt(nearby_row)
+                .child(manual_toggle)
+                .child_opt(manual_form)
+                .child_opt(note_el),
         )
         .child(
             col()
-                .gap(10.0)
-                .child(text("Options", bold(15.0, TEXT_SECONDARY)))
+                .gap(8.0)
+                .child(text("Options", bold(14.0, TEXT_SECONDARY)))
                 .child(options_pill),
         );
 
@@ -631,12 +849,13 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
         .h_full()
         .justify_end()
         .align_start()
-        .gap(14.0)
-        .pad(0.0, 12.0, 6.0, 28.0)
+        .gap(10.0)
+        .pad(0.0, 12.0, 6.0, 20.0)
         .child(text("Code", bold(34.0, Color::WHITE.with_alpha(0.76)).tracking(-0.02)))
-        .child(text(code_str, font(46.0, TEXT).tracking(0.08)));
+        .child(text(code_str, font(44.0, TEXT).tracking(0.08)))
+        .child_opt(addr_hint.map(|h| text(h, font(12.0, Color::WHITE.with_alpha(0.55)))));
 
-    row().w_full().h_full().pad(54.0, 56.0, 52.0, 56.0).gap(28.0).child(left).child(right)
+    row().w_full().h_full().pad(44.0, 48.0, 40.0, 48.0).gap(24.0).child(left).child(right)
 }
 
 fn build_phone_syncing<'a>(shell: &Shell, time: f32, anim: bool) -> El<'a> {
@@ -1020,7 +1239,6 @@ fn draw_welcome(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: 
     scene.pop_clip();
     scene.pop_opacity();
 
-    // the left side with the welcome header, the profile ticket card and the swipe prompt
     let display_name = if shell.onboarding.username.trim().is_empty() {
         "Stranger".to_string()
     } else {

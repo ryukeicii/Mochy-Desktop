@@ -382,9 +382,14 @@ fn render_add<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
         );
     }
 
-    // manual link-by-address toggle and form
+    // manual link-by-address toggle and form (pre-filled with Wi-Fi / hotspot gateway if found)
     if ui.clicked(id("dev-toggle-addr")) {
         shell.settings_ui.devices.show_address_form = !shell.settings_ui.devices.show_address_form;
+        if shell.settings_ui.devices.show_address_form && shell.settings_ui.devices.manual_addr.trim().is_empty() {
+            if let Some(gw) = state.as_ref().and_then(|s| s.gateway.as_ref()) {
+                shell.settings_ui.devices.manual_addr = format!("{gw}:{}", mochy_core::link::PAIR_PORT);
+            }
+        }
     }
     let addr_btn_id = id("dev-toggle-addr");
     let th = hover(ui, addr_btn_id);
@@ -486,6 +491,10 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
         shell.backend.link_sync(dev.id.clone());
         shell.toast(format!("Syncing library with {}...", dev.name));
     }
+    if ui.clicked(id("devd-sync-profile")) {
+        shell.backend.link_sync_profile(dev.id.clone());
+        shell.toast(format!("Syncing profile from {}...", dev.name));
+    }
     if ui.clicked(id("devd-unlink-ask")) {
         shell.settings_ui.devices.confirm_unlink = Some(dev.id.clone());
     }
@@ -555,7 +564,8 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
                 .gap(10.0)
                 .margin(0.0, 0.0, 14.0, 0.0)
                 .child(action_pill(ui, id("devd-ctrl"), if steering { "Stop controlling" } else { "Control playback" }, false, !steering))
-                .child(action_pill(ui, id("devd-sync"), "Sync library now", false, false)),
+                .child(action_pill(ui, id("devd-sync"), "Sync library", false, false))
+                .child(action_pill(ui, id("devd-sync-profile"), "Sync profile", false, false)),
         )
         .child_opt(sync_line.map(|s| text(s, font(12.0, TEXT_SECONDARY)).margin(0.0, 0.0, 10.0, 6.0)))
         .child(section_title("Permissions"))

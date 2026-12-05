@@ -665,8 +665,13 @@ impl Shell {
                 }
             }
             Reply::Settings(s) => {
-                self.settings = s;
+                self.settings = s.clone();
                 self.settings_ui.devices.device_name_synced = false;
+                self.onboarding.sync_profile_from_settings(&s);
+                let name = settings_prefs::profile_name(&s);
+                if !name.is_empty() {
+                    self.home.set_greeting_name(&name);
+                }
                 self.apply_settings();
                 #[cfg(target_os = "linux")]
                 self.sync_top_bar_pref_once();
@@ -751,17 +756,29 @@ impl Shell {
                 LinkReply::Toast(msg) | LinkReply::RemoteError(msg) => self.toast(msg),
                 LinkReply::PairResult(Ok(dev)) => {
                     self.settings_ui.devices.on_paired(dev.name.clone());
+                    self.onboarding.on_paired();
                     self.toast(format!("Paired with {}.", dev.name));
                 }
                 LinkReply::PairResult(Err(err)) => {
-                    self.settings_ui.devices.pair_note = Some((err, true));
+                    self.settings_ui.devices.pair_note = Some((err.clone(), true));
+                    self.onboarding.pair_note = Some((err, true));
                 }
                 LinkReply::PairingResult(Err(err)) => {
-                    self.settings_ui.devices.pair_note = Some((err, true));
+                    self.settings_ui.devices.pair_note = Some((err.clone(), true));
+                    self.onboarding.pair_note = Some((err, true));
                 }
                 LinkReply::PairingResult(Ok(_)) => {}
-                LinkReply::SyncResult { result: Ok(msg), .. } => self.toast(msg),
-                LinkReply::SyncResult { result: Err(err), .. } => self.toast(err),
+                LinkReply::SyncResult { result: Ok(msg), .. } => {
+                    self.onboarding.on_synced();
+                    if !msg.is_empty() {
+                        self.toast(msg);
+                    }
+                }
+                LinkReply::SyncResult { result: Err(err), .. } => {
+                    if !err.contains("Already syncing") || !self.onboarding.active() {
+                        self.toast(err);
+                    }
+                }
             }
         }
     }
