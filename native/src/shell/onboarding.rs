@@ -1,7 +1,10 @@
 // the first run onboarding, a splash with the onboarding girl, the phone sync modal, the importer, the profile creator and the welcome swipe
 
 use super::onboarding_girl::{GirlMotion, GirlTextures};
-use super::settings_prefs::{animations_enabled, profile_avatar_path, profile_name, set_pref};
+use super::profiles::{id_card, load_avatar_file, IdCardProps};
+use super::settings_prefs::{
+    animations_enabled, ensure_profile_card_meta, profile_avatar_path, profile_card_number, profile_joined_label, profile_name, set_pref,
+};
 use super::Shell;
 use crate::gfx::{Color, Gpu, ImageId, Rect, Renderer, Scene, TextSystem};
 use crate::theme::{bold, font, TEXT, TEXT_SECONDARY};
@@ -332,6 +335,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
 fn finish_onboarding(shell: &mut Shell) {
     let name = shell.onboarding.username.trim().to_string();
     set_pref(&mut shell.settings, &["onboarding", "completed"], json!(true));
+    ensure_profile_card_meta(&mut shell.settings);
     if !name.is_empty() {
         set_pref(&mut shell.settings, &["profile", "name"], json!(name.clone()));
         shell.home.set_greeting_name(&name);
@@ -1029,45 +1033,29 @@ fn draw_welcome(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: 
     let left_x = (full.w * 0.075).clamp(52.0, 108.0);
     let pulse_hint = if anim { 0.65 + 0.35 * (time * 2.4).sin().abs() } else { 0.88 };
 
-    let avatar = if let Some(tex) = shell.onboarding.avatar_tex {
-        div().size(116.0, 116.0).radius(58.0).clip().no_shrink().child(image(tex).w_full().h_full().radius(58.0))
-    } else {
-        row()
-            .size(116.0, 116.0)
-            .radius(58.0)
-            .center()
-            .no_shrink()
-            .bg(Color::hex(0xd8d8dc))
-            .child(icon("profile", 46.0, Color::hex(0x1b1b1e)))
-    };
-
-    let profile_card = row()
-        .w(448.0)
-        .h(184.0)
-        .radius(34.0)
-        .clip()
-        .bg(CARD_BG)
+    let card_number = profile_card_number(&shell.settings);
+    let joined_label = profile_joined_label(&shell.settings);
+    let marquee = shell.profiles.marquee_for(&display_name, true);
+    let (profile_card, _) = id_card(
+        ui,
+        IdCardProps {
+            name: display_name.clone(),
+            card_number,
+            joined_label,
+            avatar: shell.onboarding.avatar_tex,
+            avatar_click_id: None,
+            marquee,
+            silver: true,
+            show_edit_hint: false,
+            edit_name: None,
+            width: 432.0,
+            time,
+            anim,
+        },
+    );
+    let profile_card = profile_card
         .opacity(card_a)
-        .offset(-swipe * 26.0, card_y)
-        .child(
-            row()
-                .grow(1.0)
-                .h_full()
-                .px(32.0)
-                .gap(26.0)
-                .align_center()
-                .child(avatar)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(8.0)
-                        .child(text(display_name.clone(), bold(24.0, TEXT).lines(1)))
-                        .child(text("Mochy Desktop", font(14.5, TEXT_SECONDARY).lines(1))),
-                ),
-        )
-        // darker ticket stub edge matching the Figma welcome card
-        .child(div().w(62.0).h_full().no_shrink().bg(Color::hex(0x161618)));
+        .offset(-swipe * 26.0, card_y);
 
     let top_bar = row()
         .gap(12.0)
@@ -1144,24 +1132,6 @@ fn upload_svg(gpu: &Gpu, renderer: &mut Renderer, svg: &str, w: u32, h: u32) -> 
     let sy = h as f32 / tree.size().height();
     resvg::render(&tree, tiny_skia::Transform::from_scale(sx, sy), &mut pixmap.as_mut());
     Some(renderer.upload_image_premul(gpu, w, h, pixmap.data()))
-}
-
-fn load_avatar_file(gpu: &Gpu, renderer: &mut Renderer, path: &Path) -> Option<ImageId> {
-    let img = image::open(path).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
-    let side = w.min(h);
-    let cropped = image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    let resized = image::imageops::resize(&cropped, 256, 256, image::imageops::FilterType::CatmullRom);
-    let mut rgba = resized.into_raw();
-    for px in rgba.chunks_exact_mut(4) {
-        let a = px[3] as u32;
-        if a < 255 {
-            px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
-            px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
-            px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
-        }
-    }
-    Some(renderer.upload_image_premul(gpu, 256, 256, &rgba))
 }
 
 #[cfg(test)]

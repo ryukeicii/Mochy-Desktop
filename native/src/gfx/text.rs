@@ -21,7 +21,7 @@ const TRACKING: f32 = -0.04;
 
 // inter, the same typeface the phone uses, whose static 24pt optical files register under this family name in fontdb
 static INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/inter_semibold.ttf");
-static INTER_BOLD: &[u8] = include_bytes!("../../assets/fonts/inter_bold.ttf");
+pub(crate) static INTER_BOLD: &[u8] = include_bytes!("../../assets/fonts/inter_bold.ttf");
 const INTER_FAMILY: &str = "Inter 24pt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

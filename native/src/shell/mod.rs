@@ -458,6 +458,27 @@ impl Shell {
             renderer.remove_image(id);
         }
         self.onboarding.sync_resources(gpu, renderer);
+        let marquee_wanted = if self.onboarding.open && self.onboarding.step == onboarding::Step::Welcome {
+            let n = if self.onboarding.username.trim().is_empty() {
+                settings_prefs::profile_name(&self.settings)
+            } else {
+                self.onboarding.username.trim().to_string()
+            };
+            Some((n, true))
+        } else if self.settings_ui.open && self.settings_ui.category == settings_prefs::Category::Profiles {
+            let n = {
+                let s = settings_prefs::profile_name(&self.settings);
+                if !s.is_empty() {
+                    s
+                } else {
+                    self.profiles.active().map(|p| p.name.clone()).unwrap_or_default()
+                }
+            };
+            Some((n, false))
+        } else {
+            None
+        };
+        self.profiles.sync_resources(gpu, renderer, &self.settings, marquee_wanted);
         #[cfg(target_os = "linux")]
         self.poll_mpris();
         #[cfg(target_os = "linux")]

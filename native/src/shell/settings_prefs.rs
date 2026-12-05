@@ -329,6 +329,65 @@ pub(crate) fn profile_avatar_path(s: &AppSettings) -> Option<String> {
     if p.is_empty() { None } else { Some(p.to_string()) }
 }
 
+pub(crate) fn profile_card_number(s: &AppSettings) -> String {
+    let saved = pref_str(s, &["profile", "cardNumber"], "").trim();
+    if !saved.is_empty() {
+        return saved.to_string();
+    }
+    let seed_name = profile_name(s);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in seed_name.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let num = (hash % 89_999_999_999) + 10_000_000_000;
+    format!("{num:011}")
+}
+
+fn format_date_from_unix_days(days: i64) -> String {
+    // Howard Hinnant's Gregorian civil-from-days conversion
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mon = MONTHS.get((m - 1).clamp(0, 11) as usize).copied().unwrap_or("Jan");
+    format!("{mon} {d}, {year}")
+}
+
+pub(crate) fn profile_joined_label(s: &AppSettings) -> String {
+    let saved = pref_str(s, &["profile", "joinedLabel"], "").trim();
+    if !saved.is_empty() {
+        return saved.to_string();
+    }
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86_400) as i64)
+        .unwrap_or(0);
+    format_date_from_unix_days(days)
+}
+
+pub(crate) fn ensure_profile_card_meta(s: &mut AppSettings) -> bool {
+    let mut changed = false;
+    if pref_str(s, &["profile", "cardNumber"], "").trim().is_empty() {
+        let num = profile_card_number(s);
+        set_pref(s, &["profile", "cardNumber"], json!(num));
+        changed = true;
+    }
+    if pref_str(s, &["profile", "joinedLabel"], "").trim().is_empty() {
+        let joined = profile_joined_label(s);
+        set_pref(s, &["profile", "joinedLabel"], json!(joined));
+        changed = true;
+    }
+    changed
+}
+
 pub(crate) fn high_quality_stream(s: &AppSettings) -> bool {
     if pref_bool(s, &["behavior", "dataSaver"], false) {
         return false;
@@ -405,5 +464,18 @@ mod tests {
         let built = build_eq_settings(&s);
         assert!(built.enabled);
         assert!(built.preamp_db <= -5.5, "expected negative preamp headroom, got {}", built.preamp_db);
+    }
+
+    #[test]
+    fn profile_card_metadata_initializes_and_formats_dates() {
+        assert_eq!(format_date_from_unix_days(0), "Jan 1, 1970");
+        assert_eq!(format_date_from_unix_days(20_426), "Dec 4, 2025");
+        let mut s = AppSettings::default();
+        set_pref(&mut s, &["profile", "name"], json!("Kuldip"));
+        assert!(ensure_profile_card_meta(&mut s));
+        let num = profile_card_number(&s);
+        assert_eq!(num.len(), 11);
+        assert!(num.chars().all(|c| c.is_ascii_digit()));
+        assert!(!ensure_profile_card_meta(&mut s));
     }
 }
