@@ -377,6 +377,7 @@ impl Shell {
             match (target, s) {
                 (settings_prefs::Category::AudioLab, "eq") => self.settings_ui.audio_lab_sub = Some("eq"),
                 (settings_prefs::Category::AudioLab, "quality") => self.settings_ui.audio_lab_sub = Some("quality"),
+                (settings_prefs::Category::AudioLab, "transition") => self.settings_ui.audio_lab_sub = Some("transition"),
                 (settings_prefs::Category::Devices, "add") => {
                     self.settings_ui.devices.sub = devices::DevicesSub::Add;
                     self.backend.link_open_pairing();
