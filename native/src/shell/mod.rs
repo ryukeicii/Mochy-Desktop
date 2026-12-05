@@ -30,7 +30,7 @@ mod steer;
 mod rail;
 mod toast;
 mod transition_picture;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod tray_bridge;
 mod update;
 mod volume;
@@ -210,7 +210,7 @@ pub struct Shell {
     images: Images,
     #[cfg(target_os = "linux")]
     mpris: mpris_bridge::MprisState,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     tray: tray_bridge::TrayState,
 }
 
@@ -365,7 +365,7 @@ impl Shell {
             images: Images::default(),
             #[cfg(target_os = "linux")]
             mpris: mpris_bridge::MprisState::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             tray: tray_bridge::TrayState::default(),
         })
     }
@@ -460,7 +460,7 @@ impl Shell {
         self.onboarding.sync_resources(gpu, renderer);
         #[cfg(target_os = "linux")]
         self.poll_mpris();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.poll_tray();
         // compile the full player's warp and lyrics bloom shaders only once they're actually needed
         if self.warp.is_none() && (self.full_open || self.full_progress.is_some()) {
@@ -770,7 +770,7 @@ impl Shell {
     pub fn background(&mut self, time: f32) {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.poll_tray();
         let replies: Vec<Reply> = self.backend.replies().collect();
         for reply in replies {
@@ -781,7 +781,7 @@ impl Shell {
         self.tick_clock(time);
         #[cfg(target_os = "linux")]
         self.sync_mpris();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.sync_tray();
     }
 
@@ -1209,7 +1209,7 @@ impl Shell {
         self.push_player_mirror(false);
         #[cfg(target_os = "linux")]
         self.sync_mpris();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.sync_tray();
     }
 
