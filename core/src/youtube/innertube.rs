@@ -1270,7 +1270,7 @@ impl InnerTube {
             .iter()
             .filter(|f| {
                 let mime = f.get("mimeType").string().unwrap_or_default();
-                supported_audio_mime(mime)
+                supported_audio_mime(&mime)
                     && f.get("url").string().is_some()
             })
             .collect();
