@@ -142,11 +142,7 @@ fn render_main<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
             let ch = hover(ui, ctrl_id);
             let dh = hover(ui, det_id);
             let status_txt = if dev.live {
-                if dev.file_count > 0 {
-                    format!("Live · {} files", dev.file_count)
-                } else {
-                    "Live on Wi-Fi".to_string()
-                }
+                "Live on Wi-Fi".to_string()
             } else {
                 "Offline".to_string()
             };
@@ -252,12 +248,6 @@ fn render_main<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
         .child(div().grow(1.0).min_w(0.0).child(name_field))
         .child_if(name_changed, || action_pill(ui, id("dev-name-save"), "Save", false, true));
 
-    let (share_row, flip_share) = toggle_row(ui, id("dev-share-local"), Some("music"), "Share local files", shell.settings.share_local_files);
-    if flip_share {
-        shell.settings.share_local_files = !shell.settings.share_local_files;
-        *dirty = true;
-    }
-
     let note_el = shell.settings_ui.devices.pair_note.as_ref().map(|(msg, err)| {
         text(msg.clone(), font(12.5, if *err { RED } else { GREEN })).margin(8.0, 0.0, 0.0, 8.0)
     });
@@ -270,7 +260,7 @@ fn render_main<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
         .child(add_btn)
         .child_opt(note_el)
         .child(section_title("Options"))
-        .child(card_group().child(name_row).child(row_divider()).child(share_row))
+        .child(card_group().child(name_row))
 }
 
 fn render_add<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
@@ -501,7 +491,6 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
     let (r_rc, f_rc) = toggle_row(ui, id("devd-rc"), Some("play"), "Remote control", dev.remote_control);
     let (r_ac, f_ac) = toggle_row(ui, id("devd-ac"), Some("sparkles"), "Auto-control when nearby", dev.auto_control);
     let (r_ml, f_ml) = toggle_row(ui, id("devd-ml"), Some("library"), "Mirror library & playlists", dev.mirror_library);
-    let (r_sl, f_sl) = toggle_row(ui, id("devd-sl"), Some("music"), "Stream local audio files", dev.stream_local);
 
     if f_rc {
         shell.backend.link_update_device(dev.id.clone(), json!({ "remoteControl": !dev.remote_control }));
@@ -511,9 +500,6 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
     }
     if f_ml {
         shell.backend.link_update_device(dev.id.clone(), json!({ "mirrorLibrary": !dev.mirror_library }));
-    }
-    if f_sl {
-        shell.backend.link_update_device(dev.id.clone(), json!({ "streamLocal": !dev.stream_local }));
     }
 
     let status_line = match (&dev.live, &dev.host) {
@@ -559,7 +545,7 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
         )
         .child_opt(sync_line.map(|s| text(s, font(12.0, TEXT_SECONDARY)).margin(0.0, 0.0, 10.0, 6.0)))
         .child(section_title("Permissions"))
-        .child(card_group().child(r_rc).child(row_divider()).child(r_ac).child(row_divider()).child(r_ml).child(row_divider()).child(r_sl))
+        .child(card_group().child(r_rc).child(row_divider()).child(r_ac).child(row_divider()).child(r_ml))
         .child(section_title("Danger zone"))
         .child(card_group().child(unlink_block))
 }

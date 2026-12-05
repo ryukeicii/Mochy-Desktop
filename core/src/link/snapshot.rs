@@ -24,7 +24,7 @@ fn channel_id(id: String) -> Option<String> {
 }
 
 // reads what the desktop shows from a phone's library, every song (for its files), likes, playlists and recent plays
-pub fn read(path: &Path, device_id: &str, events_since: i64) -> rusqlite::Result<RemoteLibrary> {
+pub fn read(path: &Path, _device_id: &str, events_since: i64) -> rusqlite::Result<RemoteLibrary> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     let mut remote = RemoteLibrary::default();
 
@@ -56,8 +56,10 @@ pub fn read(path: &Path, device_id: &str, events_since: i64) -> rusqlite::Result
         ))
     })?;
     for (id, title, duration, thumb, album_id, album_name, explicit, liked, liked_date, is_local) in rows.flatten() {
-        // a song that only exists as a file on the phone can only ever play from the phone
-        let phone_only = is_local.unwrap_or(0) != 0 || id.starts_with("LOCAL_");
+        // local audio files stay on the phone and are not synced between devices
+        if is_local.unwrap_or(0) != 0 || id.starts_with("LOCAL_") {
+            continue;
+        }
         let song = SongItem {
             id: id.clone(),
             title,
@@ -71,7 +73,7 @@ pub fn read(path: &Path, device_id: &str, events_since: i64) -> rusqlite::Result
             thumbnail: web_url(thumb),
             explicit: explicit.unwrap_or(0) != 0,
             music_video_type: None,
-            source: phone_only.then(|| format!("link:{}", device_id)),
+            source: None,
         };
         if liked.unwrap_or(0) != 0 {
             remote.liked.push((id.clone(), liked_date.unwrap_or(0)));
@@ -107,13 +109,13 @@ pub fn read(path: &Path, device_id: &str, events_since: i64) -> rusqlite::Result
 }
 
 // another computer's library, sent as plain json
-pub fn read_json(value: &Value, device_id: &str) -> RemoteLibrary {
+pub fn read_json(value: &Value, _device_id: &str) -> RemoteLibrary {
     let mut remote = RemoteLibrary::default();
     if let Some(songs) = value.get("songs").and_then(|s| s.as_array()) {
         for s in songs {
-            if let Ok(mut song) = serde_json::from_value::<SongItem>(s.clone()) {
+            if let Ok(song) = serde_json::from_value::<SongItem>(s.clone()) {
                 if song.source.as_deref() == Some("local") {
-                    song.source = Some(format!("link:{}", device_id));
+                    continue;
                 }
                 remote.known.insert(song.id.clone());
                 remote.songs.insert(song.id.clone(), song);
@@ -304,8 +306,7 @@ mod tests {
         let remote = read(&path, "dev", 0).unwrap();
         assert_eq!(remote.liked, vec![("yt1".to_string(), 1000)]);
         assert_eq!(remote.songs["yt1"].artists[0].id.as_deref(), Some("UCa"));
-        assert_eq!(remote.songs["LOCAL_9"].source.as_deref(), Some("link:dev"));
-        assert_eq!(remote.songs["LOCAL_9"].thumbnail, "");
+        assert!(!remote.songs.contains_key("LOCAL_9"));
         assert_eq!(remote.playlists, vec![("p1".to_string(), "Road".to_string(), vec!["LOCAL_9".to_string()])]);
         assert_eq!(remote.events, vec![("yt1".to_string(), 5000)]);
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,5 +1,4 @@
 use crate::link::http::{write_response, Response};
-use crate::link::LinkHub;
 use crate::local::LocalMusic;
 use crate::youtube::innertube::InnerTube;
 use futures_util::StreamExt;
@@ -8,12 +7,11 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-// youtube's streams and covers, this computer's song files and a paired device's files all go through here, so callers never need a key or a wi-fi address
+// youtube's streams and covers and this computer's song files go through here, so callers never need headers or keys
 #[derive(Clone)]
 pub struct ProxyContext {
     pub innertube: Arc<InnerTube>,
     pub local: Arc<LocalMusic>,
-    pub link: Arc<LinkHub>,
 }
 
 pub async fn start_proxy(ctx: ProxyContext) -> u16 {
@@ -89,27 +87,6 @@ async fn handle_connection(
             None => Response::status(404, ""),
         };
         write_response(&mut socket, response, is_head).await?;
-        return Ok(());
-    }
-
-    // a paired device's file or cover, fetched by a signed link and passed through as it comes
-    let linked = bare
-        .strip_prefix("/link/")
-        .map(|rest| (rest, "/file/"))
-        .or_else(|| bare.strip_prefix("/link-art/").map(|rest| (rest, "/art/")));
-    if let Some((rest, kind)) = linked {
-        let (device, file) = rest.split_once('/').unwrap_or((rest, ""));
-        let target = ctx.link.file_url(device, &format!("{}{}", kind, file)).await;
-        let Some(url) = target else {
-            write_response(&mut socket, Response::status(503, "device away"), is_head).await?;
-            return Ok(());
-        };
-        let mut req = ctx.link.stream_client().get(&url);
-        if let Some(ref r) = range_header {
-            req = req.header("Range", r);
-        }
-        let upstream = req.send().await?;
-        pass_through(&mut socket, upstream, is_head, "audio/mp4", None).await?;
         return Ok(());
     }
 

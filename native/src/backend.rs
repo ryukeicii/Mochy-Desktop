@@ -247,8 +247,6 @@ enum Request {
     SetPlaylistCover { playlist_id: String, cover: Option<String> },
     PickPlaylistCover { playlist_id: String },
     PickPicture,
-    // a song living on a paired phone, copied into this computer's music folder
-    SaveFromDevice(SongItem),
     ToggleLike(SongItem),
     Playlist(PlaylistEdit),
     RecordPlay(SongItem),
@@ -478,7 +476,7 @@ impl Backend {
                                     }
                                     // a module that plays songs gets the first go, and youtube plays what none of them have
                                     let sources: Vec<Module> = mods.read().await.iter().filter(|m| m.enabled && m.plays_songs()).cloned().collect();
-                                    let mut result = linked_or_local(&innertube, &link, &local, &song).await;
+                                    let mut result = local_song_stream(&local, &song).await;
                                     if song.source.is_none() {
                                         for module in &sources {
                                             if let Some(found) = modules::find_stream(&innertube.http, module, &track_of(&song)).await {
@@ -534,14 +532,6 @@ impl Backend {
                                         wake();
                                     }
                                     None
-                                }
-                                Request::SaveFromDevice(song) => {
-                                    let device = song.source.as_deref().and_then(|s| s.strip_prefix("link:")).unwrap_or_default().to_string();
-                                    let note = link.save_file(&device, &song).await.unwrap_or_else(|e| e);
-                                    // the music folder may have just been made and added, and the shell's copy of the settings has to know
-                                    let _ = outgoing.send(Reply::Settings(library.get_settings().await));
-                                    let _ = link_outgoing.send(LinkReply::State(link.state().await));
-                                    Some(Reply::Toast(note))
                                 }
                                 Request::PickPicture => {
                                     let picked = crate::system::pick_file("Choose a playlist cover", "Pictures", &["png", "jpg", "jpeg", "webp"]).await;
@@ -1055,11 +1045,6 @@ impl Backend {
         let _ = self.requests.send(Request::SetPlaylistCover { playlist_id, cover });
     }
 
-    pub fn save_from_device(&self, song: SongItem) {
-        let _ = self.requests.send(Request::SaveFromDevice(song));
-    }
-
-    // a picture for a playlist that doesn't exist yet, cropped once the playlist is made
     pub fn pick_picture(&self) {
         let _ = self.requests.send(Request::PickPicture);
     }
@@ -1513,19 +1498,10 @@ fn track_of(song: &SongItem) -> modules::Track {
     }
 }
 
-// a module's stream downloads the same way as youtube's, it just never asks youtube for a fresh link
-// a song living on a paired phone plays from the phone over the wi-fi, and a file on this computer straight from the disk, while anything else is youtube's
-async fn linked_or_local(innertube: &Arc<InnerTube>, link: &LinkHub, local: &LocalMusic, song: &SongItem) -> Option<Result<Playable, String>> {
+// a file on this computer plays straight from disk, while anything else comes from modules or youtube
+async fn local_song_stream(local: &LocalMusic, song: &SongItem) -> Option<Result<Playable, String>> {
     let source = song.source.as_deref()?;
     let duration = song.duration.map(|d| d as f64);
-    if let Some(device_id) = source.strip_prefix("link:") {
-        let Some(url) = link.file_url(device_id, &format!("/file/{}", song.id)).await else {
-            return Some(Err("This song lives on a phone that isn't around right now. Open Mochy there and try again.".into()));
-        };
-        let mut playable = start_module_stream(innertube, &song.id, modules::Found { url, format: String::new(), module: "Mochy Link".into() });
-        playable.duration = duration;
-        return Some(Ok(playable));
-    }
     if source != "local" {
         return None;
     }

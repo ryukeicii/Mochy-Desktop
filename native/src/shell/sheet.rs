@@ -226,7 +226,7 @@ fn layout(shell: &Shell, target: &Target) -> ([Item; 2], Vec<Vec<Item>>) {
     let play = [Item(Act::Play, "play", "Play"), Item(Act::Shuffle, "shuffle", "Shuffle")];
     let lists = [Item(Act::PlayNext, "playlistPlay", "Play next"), Item(Act::AddToQueue, "queueMusic", "Add to queue"), Item(Act::AddToPlaylist, "playlistAdd", "Add to a playlist")];
     match target {
-        Target::Song { song, playlist, queued } => {
+        Target::Song { playlist, queued, .. } => {
             let from_player = shell.sheet.anchor == id("fp-more");
             let mut groups = vec![
                 vec![Item(Act::AddToPlaylist, "playlistAdd", "Add to a playlist"), Item(Act::Share, "share", "Share"), Item(Act::ViewAlbum, "album", "View album"), Item(Act::ViewArtist, "artist", "View artist")],
@@ -251,11 +251,7 @@ fn layout(shell: &Shell, target: &Target) -> ([Item; 2], Vec<Vec<Item>>) {
             if !take_out.is_empty() {
                 groups.push(take_out);
             }
-            let download = match song.source.as_deref() {
-                Some(s) if s.starts_with("link:") => "Download to this computer",
-                _ => "Download",
-            };
-            ([Item(Act::Download, "download", download), Item(Act::PlayNext, "playlistPlay", "Play next")], groups)
+            ([Item(Act::Download, "download", "Download"), Item(Act::PlayNext, "playlistPlay", "Play next")], groups)
         }
         Target::Album(album) => {
             let mut more = vec![Item(Act::Share, "share", "Share")];
@@ -385,10 +381,6 @@ fn action_clicks(shell: &mut Shell, ui: &Ui, target: Target) {
     shell.sheet.open = false;
     match (act, &target) {
         (Act::Download, Target::Song { song, .. }) => match song.source.as_deref() {
-            Some(s) if s.starts_with("link:") => {
-                shell.backend.save_from_device(song.clone());
-                shell.toast("Downloading from the phone...".into());
-            }
             Some("local") => shell.toast("u sure bud its already exist in ur device.".into()),
             _ => shell.toast("downloadin... 67%... failed, not yet on desktop".into()),
         },

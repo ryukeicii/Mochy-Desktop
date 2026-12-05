@@ -194,11 +194,9 @@ pub struct AppSettings {
     pub recent_searches: Vec<String>,
     pub lyrics_provider_order: Vec<String>,
     pub lyrics_providers_disabled: Vec<String>,
-    // folders whose songs play here and stream to paired devices (flac included)
+    // folders whose songs play on this device (flac included)
     #[serde(default = "default_shared_folders")]
     pub shared_folders: Vec<String>,
-    #[serde(default = "default_true")]
-    pub share_local_files: bool,
     // the name paired devices see, and empty means the computer's own name
     #[serde(default)]
     pub device_name: String,
@@ -232,7 +230,6 @@ impl Default for AppSettings {
                 .collect(),
             lyrics_providers_disabled: Vec::new(),
             shared_folders: default_shared_folders(),
-            share_local_files: true,
             device_name: String::new(),
             hero_auto_turn: true,
             audio_quality: default_audio_quality(),

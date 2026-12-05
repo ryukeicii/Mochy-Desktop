@@ -6,7 +6,7 @@ use super::Shell;
 use crate::gfx::{Color, Gpu, ImageId, Rect, Renderer, Scene, TextSystem};
 use crate::theme::{bold, font, TEXT, TEXT_SECONDARY};
 use crate::ui::{col, damped_step, div, icon, id, id_at, image, paint, row, text, Curve, El, Painter, Ui};
-use crate::widgets::{bounce, hover, text_field, toggle_switch, TextFieldOpts};
+use crate::widgets::{bounce, hover, text_field, TextFieldOpts};
 use resvg::{tiny_skia, usvg};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -579,14 +579,7 @@ fn phone_silhouette<'a>() -> El<'a> {
         .child(icon("mochy", 22.0, Color::hex(0x1a1a1d)))
 }
 
-fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool) -> El<'a> {
-    let tog_id = id("ob-sync-local");
-    if ui.clicked(tog_id) {
-        shell.settings.share_local_files = !shell.settings.share_local_files;
-        shell.backend.update_settings(shell.settings.clone());
-    }
-    let th = hover(ui, tog_id);
-
+fn build_phone_connect<'a>(shell: &mut Shell, _ui: &mut Ui, time: f32, anim: bool) -> El<'a> {
     let code_str = if let Some(p) = shell.link_state.as_ref().and_then(|s| s.pairing.as_ref()) {
         p.code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join("  ")
     } else if shell.onboarding.pinned {
@@ -595,18 +588,6 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
         let pulse = if anim { ((time * 3.0) as usize) % 3 } else { 0 };
         format!("•  •  •  •  •  {}", if pulse == 0 { "•" } else { "◦" })
     };
-
-    let options_pill = row()
-        .id(tog_id)
-        .h(52.0)
-        .px(18.0)
-        .gap(16.0)
-        .radius(18.0)
-        .align_center()
-        .bg(Color::rgba(PILL_BG.r + 0.03 * th, PILL_BG.g + 0.03 * th, PILL_BG.b + 0.03 * th, 1.0))
-        .stroke(1.0, Color::WHITE.with_alpha(0.08))
-        .child(text("Sync local & downloaded too", bold(14.5, Color::WHITE.with_alpha(0.84))))
-        .child(toggle_switch(ui, tog_id, shell.settings.share_local_files));
 
     let left = col()
         .grow(1.0)
@@ -619,12 +600,6 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
                 .child(phone_silhouette())
                 .child(text("Lets connect to\nyour phone", bold(32.0, TEXT).tracking(-0.025).line_height(1.12)))
                 .child(text("open Settings → Device integration → Add device", font(14.5, TEXT_SECONDARY))),
-        )
-        .child(
-            col()
-                .gap(10.0)
-                .child(text("Options", bold(15.0, TEXT_SECONDARY)))
-                .child(options_pill),
         );
 
     let right = col()

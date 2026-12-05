@@ -1,4 +1,4 @@
-// mochy link speaks the android app's wi-fi protocol, so a phone and this computer can pair, steer each other, sync libraries and stream each other's song files
+// mochy link speaks the android app's wi-fi protocol, so a phone and this computer can pair, steer each other and sync libraries
 
 pub mod auth;
 pub mod cloud;
@@ -51,18 +51,6 @@ enum Turned {
     Elsewhere,
 }
 
-// a file name ending for what the phone said the song is, m4a when it didn't say
-fn extension_for(mime: &str) -> &'static str {
-    match mime.split(';').next().unwrap_or_default().trim() {
-        "audio/mpeg" | "audio/mp3" => "mp3",
-        "audio/flac" | "audio/x-flac" => "flac",
-        "audio/ogg" => "ogg",
-        "audio/opus" => "opus",
-        "audio/wav" | "audio/x-wav" => "wav",
-        _ => "m4a",
-    }
-}
-
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -93,9 +81,6 @@ pub struct PairedDevice {
     // steering starts by itself as soon as the device turns up
     #[serde(default)]
     pub auto_control: bool,
-    // it may stream this computer's song files
-    #[serde(default = "yes")]
-    pub stream_local: bool,
     // the two libraries are kept in step
     #[serde(default = "yes")]
     pub mirror_library: bool,
@@ -121,22 +106,10 @@ pub struct DeviceView {
     pub live: bool,
     pub remote_control: bool,
     pub auto_control: bool,
-    pub stream_local: bool,
     pub mirror_library: bool,
-    pub file_count: usize,
     pub sync: Option<SyncStatus>,
-    // what the device said about itself on its last hello, whether it lets this computer pull or stream
+    // what the device said about itself on its last hello, whether it lets this computer pull
     pub they_mirror: Option<bool>,
-    pub they_stream: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteFile {
-    pub song: SongItem,
-    pub bytes: u64,
-    pub mime: String,
-    pub local: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -146,9 +119,6 @@ struct LinkStore {
     device_id: String,
     #[serde(default)]
     devices: Vec<PairedDevice>,
-    // what each paired device can stream here, from its last sync
-    #[serde(default)]
-    files: HashMap<String, Vec<RemoteFile>>,
 }
 
 #[derive(Clone, Debug)]
@@ -159,7 +129,6 @@ pub struct LiveDevice {
     pub key: String,
     pub seen_at: i64,
     pub mirror: Option<bool>,
-    pub stream: Option<bool>,
     pub rev: Option<i64>,
     pub lib: Option<String>,
 }
@@ -269,7 +238,6 @@ pub struct LinkStateView {
     pub pairing: Option<PairingView>,
     pub remote: Option<RemoteView>,
     pub controller: Option<String>,
-    pub shared_files: usize,
     // the cloud this computer keeps in step through while a phone is away, and which phone set it up
     pub cloud: Option<String>,
 }
@@ -318,8 +286,6 @@ pub struct LinkHub {
     synced_lib: RwLock<HashMap<String, String>>,
     client: reqwest::Client,
     slow: reqwest::Client,
-    // for a song file there's no limit on the whole transfer, a long flac plays for as long as it plays
-    stream: reqwest::Client,
     // where events go, the native app's ui, set once when the link starts
     events: OnceLock<EventSink>,
     // the app's own version, which the phone shows next to this computer's name
@@ -470,12 +436,6 @@ impl LinkHub {
             .no_proxy()
             .build()
             .unwrap_or_default();
-        let stream = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(4))
-            .read_timeout(Duration::from_secs(30))
-            .no_proxy()
-            .build()
-            .unwrap_or_default();
         let cloud_state: CloudState = std::fs::read_to_string(library.data_dir().join("Cloud.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -509,7 +469,6 @@ impl LinkHub {
             synced_lib: RwLock::new(HashMap::new()),
             client,
             slow,
-            stream,
             events: OnceLock::new(),
             app_version: OnceLock::new(),
             name_cache: std::sync::RwLock::new(computer_name()),
@@ -658,12 +617,9 @@ impl LinkHub {
                     live: l.is_some(),
                     remote_control: d.remote_control,
                     auto_control: d.auto_control,
-                    stream_local: d.stream_local,
                     mirror_library: d.mirror_library,
-                    file_count: store.files.get(&d.id).map(|f| f.len()).unwrap_or(0),
                     sync: sync.get(&d.id).cloned(),
                     they_mirror: l.and_then(|l| l.mirror),
-                    they_stream: l.and_then(|l| l.stream),
                 }
             })
             .collect();
@@ -694,23 +650,8 @@ impl LinkHub {
             pairing: pairing.map(|(code, port)| PairingView { code, name, address: local_address(), port }),
             remote: self.remote.read().await.clone(),
             controller,
-            shared_files: self.local.len().await,
             cloud: self.cloud_label.read().ok().and_then(|l| l.clone()),
         }
-    }
-
-    pub async fn files(&self, device_id: &str) -> Vec<RemoteFile> {
-        self.store.read().await.files.get(device_id).cloned().unwrap_or_default()
-    }
-
-    pub async fn all_files(&self) -> Vec<(String, String, Vec<RemoteFile>)> {
-        let store = self.store.read().await;
-        store
-            .devices
-            .iter()
-            .filter_map(|d| store.files.get(&d.id).map(|f| (d.id.clone(), d.name.clone(), f.clone())))
-            .filter(|(_, _, f)| !f.is_empty())
-            .collect()
     }
 
     // the player mirror
@@ -798,23 +739,8 @@ impl LinkHub {
                 }
                 Response::json(&self.library.export().await)
             }
-            "/files" => {
-                if !device.stream_local || !self.library.get_settings().await.share_local_files {
-                    return Response::json(&json!([]));
-                }
-                let list: Vec<Value> = self.local.all().await.iter().map(|t| t.wire()).collect();
-                Response::json(&Value::Array(list))
-            }
-            p if p.starts_with("/file/") => {
-                if !device.stream_local || !self.library.get_settings().await.share_local_files {
-                    return Response::status(403, "streaming is off");
-                }
-                let id = &p["/file/".len()..];
-                match self.local.get(id).await {
-                    Some(track) => Response::ranged_file(req.header("range"), PathBuf::from(&track.path), track.bytes, &track.mime),
-                    None => Response::status(404, "no such file"),
-                }
-            }
+            "/files" => Response::json(&json!([])),
+            p if p.starts_with("/file/") => Response::status(404, "not here"),
             p if p.starts_with("/art/") => match self.local.art(&p["/art/".len()..]).await {
                 Some((bytes, mime)) => Response::bytes(bytes, &mime).with_header("Cache-Control", "max-age=86400"),
                 None => Response::status(404, ""),
@@ -850,7 +776,7 @@ impl LinkHub {
             "appVersion": self.app_version.get().copied().unwrap_or_default(),
             "rev": self.revision.load(Ordering::Relaxed),
             "mirror": device.mirror_library,
-            "stream": device.stream_local && settings.share_local_files,
+            "stream": false,
             "port": self.port().await,
         }))
     }
@@ -939,17 +865,14 @@ impl LinkHub {
         Some(ArtLinks { base: base_url(&address, port), device: device.id.clone(), key: device.key.clone() })
     }
 
-    // songs sent over the wire, with the ones that only live on that device marked as streaming from it
-    async fn songs_for(&self, device: &PairedDevice, list: Option<&Value>) -> Vec<SongItem> {
-        let files: HashSet<String> = self.files(&device.id).await.into_iter().map(|f| f.song.id).collect();
+    // songs sent over the wire; local files stay on this computer and aren't shared across devices
+    async fn songs_for(&self, _device: &PairedDevice, list: Option<&Value>) -> Vec<SongItem> {
         list.and_then(|l| l.as_array())
             .map(|a| a.iter().filter_map(song_from_wire).collect::<Vec<_>>())
             .unwrap_or_default()
             .into_iter()
             .map(|mut s| {
-                if s.id.starts_with("LOCAL_") || (files.contains(&s.id) && s.id.len() != 11) {
-                    s.source = Some(format!("link:{}", device.id));
-                } else if s.id.starts_with("pc") && s.id.len() == 18 {
+                if s.id.starts_with("pc") && s.id.len() == 18 {
                     s.source = Some("local".into());
                     s.thumbnail = format!("local-art:{}", s.id);
                 }
@@ -1106,7 +1029,6 @@ impl LinkHub {
             key,
             seen_at: now_ms(),
             mirror: hello.and_then(|h| h.get("mirror")).and_then(|v| v.as_bool()).or(previous.as_ref().and_then(|p| p.mirror)),
-            stream: hello.and_then(|h| h.get("stream")).and_then(|v| v.as_bool()).or(previous.as_ref().and_then(|p| p.stream)),
             rev: hello.and_then(|h| h.get("rev")).and_then(|v| v.as_i64()).or(previous.as_ref().and_then(|p| p.rev)),
             lib: hello.and_then(|h| h.get("lib")).and_then(|v| v.as_str()).map(str::to_string).or(previous.and_then(|p| p.lib)),
         };
@@ -1161,9 +1083,6 @@ impl LinkHub {
         if let Some(v) = patch.get("autoControl").and_then(|v| v.as_bool()) {
             d.auto_control = v && d.remote_control;
         }
-        if let Some(v) = patch.get("streamLocal").and_then(|v| v.as_bool()) {
-            d.stream_local = v;
-        }
         if let Some(v) = patch.get("mirrorLibrary").and_then(|v| v.as_bool()) {
             d.mirror_library = v;
         }
@@ -1194,7 +1113,6 @@ impl LinkHub {
         {
             let mut store = self.store.write().await;
             store.devices.retain(|d| d.id != id);
-            store.files.remove(id);
         }
         self.save().await;
         self.library.forget_device(id).await;
@@ -1311,7 +1229,6 @@ impl LinkHub {
             port,
             remote_control: true,
             auto_control: false,
-            stream_local: true,
             mirror_library: true,
             pushed_seq: 0,
             events_mark: 0,
@@ -1346,7 +1263,6 @@ impl LinkHub {
                 Some(old) => PairedDevice {
                     remote_control: old.remote_control,
                     auto_control: old.auto_control,
-                    stream_local: old.stream_local,
                     mirror_library: old.mirror_library,
                     pushed_seq: 0,
                     events_mark: old.events_mark,
@@ -1434,7 +1350,6 @@ impl LinkHub {
             port,
             remote_control: true,
             auto_control: false,
-            stream_local: true,
             mirror_library: true,
             pushed_seq: 0,
             events_mark: 0,
@@ -1692,14 +1607,9 @@ impl LinkHub {
                 }
             };
             if let Some(remote) = remote {
-                let (songs, liked, lists) = self.take_library(&device, remote).await;
+                let (liked, lists) = self.take_library(&device, remote).await;
                 summary.push(format!("{} likes, {} playlists", liked, lists));
-                self.pull_files(id, &base, &live.key, Some(&songs)).await;
-            } else {
-                self.pull_files(id, &base, &live.key, None).await;
             }
-        } else {
-            self.pull_files(id, &base, &live.key, None).await;
         }
 
         self.with_device(id, |d| d.last_sync_at = now_ms()).await;
@@ -1708,17 +1618,16 @@ impl LinkHub {
     }
 
     // a phone's library folded into this one, over the wi-fi or out of its cloud backup, its plays counted only once
-    async fn take_library(&self, device: &PairedDevice, mut remote: RemoteLibrary) -> (HashMap<String, SongItem>, usize, usize) {
+    async fn take_library(&self, device: &PairedDevice, mut remote: RemoteLibrary) -> (usize, usize) {
         // the phone's copies of this computer's own playlists aren't brought back as if they were the phone's
         let echo = format!("pc:{}:", self.id());
         remote.playlists.retain(|(pid, _, _)| !pid.starts_with(&echo));
         let newest = remote.events.iter().map(|(_, at)| *at).max().unwrap_or(device.events_mark);
-        let songs = remote.songs.clone();
         let liked = remote.liked.len();
         let lists = remote.playlists.len();
         self.library.apply_remote(&device.id, &device.name, remote, device.last_sync_at).await;
         self.with_device(&device.id, |d| d.events_mark = d.events_mark.max(newest)).await;
-        (songs, liked, lists)
+        (liked, lists)
     }
 
     async fn with_device(&self, id: &str, change: impl FnOnce(&mut PairedDevice)) {
@@ -1747,91 +1656,6 @@ impl LinkHub {
         if let Some(lowest) = lowest {
             self.library.prune_journal(lowest).await;
         }
-    }
-
-    // the song files the device can hand over, named from its library when there is one
-    async fn pull_files(&self, id: &str, base: &str, key: &str, songs: Option<&HashMap<String, SongItem>>) {
-        let Ok(r) = self.signed(&self.client, format!("{}/files", base), (id, key), None).send().await else { return };
-        let Ok(list) = r.json::<Vec<Value>>().await else { return };
-        let known: HashMap<String, SongItem> = match songs {
-            Some(s) => s.clone(),
-            None => self.files(id).await.into_iter().map(|f| (f.song.id.clone(), f.song)).collect(),
-        };
-        let mut files = Vec::new();
-        for f in list {
-            let Some(fid) = f.get("id").and_then(|v| v.as_str()).map(str::to_string) else { continue };
-            let mut song = known.get(&fid).cloned().unwrap_or_else(|| SongItem {
-                id: fid.clone(),
-                title: f.get("title").and_then(|v| v.as_str()).unwrap_or(&fid).to_string(),
-                artists: f
-                    .get("artist")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|a| vec![ArtistRef { name: a.to_string(), id: None }])
-                    .unwrap_or_default(),
-                album: f.get("album").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|a| AlbumRef { name: a.into(), id: String::new() }),
-                duration: f.get("duration").and_then(|v| v.as_i64()).filter(|d| *d > 0),
-                thumbnail: if f.get("art").and_then(|v| v.as_bool()).unwrap_or(false) { format!("link-art:{}:{}", id, fid) } else { String::new() },
-                explicit: false,
-                music_video_type: None,
-                source: None,
-            });
-            song.source = Some(format!("link:{}", id));
-            files.push(RemoteFile {
-                song,
-                bytes: f.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0),
-                mime: f.get("mime").and_then(|v| v.as_str()).unwrap_or("audio/mp4").to_string(),
-                local: f.get("local").and_then(|v| v.as_bool()).unwrap_or(false),
-            });
-        }
-        self.store.write().await.files.insert(id.to_string(), files);
-        self.save().await;
-        self.changed();
-    }
-
-    // where the local proxy fetches a device's file or cover from, signed in the query the way a player's link is
-    pub async fn file_url(&self, device_id: &str, path: &str) -> Option<String> {
-        let live = self.live_device(device_id).await?;
-        let signed = auth::signed_query(&self.me, &live.key, &http::percent_decode_path(path), now_ms() + auth::LINK_GOOD_FOR_MS);
-        Some(format!("{}{}?{}", live.base(), path, signed))
-    }
-
-    // copies a song living on a paired phone into this computer's music folder, so it plays here with the phone away, and says what happened
-    pub async fn save_file(&self, device_id: &str, song: &SongItem) -> Result<String, String> {
-        let url = self.file_url(device_id, &format!("/file/{}", song.id)).await.ok_or("The phone isn't around right now. Open Mochy there and try again.")?;
-        let answer = self.stream.get(&url).send().await.map_err(|_| "Couldn't reach the phone. Try again in a moment.")?;
-        if !answer.status().is_success() {
-            return Err("The phone wouldn't hand this song over. Check that sharing songs is on there.".into());
-        }
-        let mime = answer.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-        let bytes = answer.bytes().await.map_err(|_| "The download stopped partway. Try again.")?;
-
-        let mut settings = self.library.get_settings().await;
-        let folder = match settings.shared_folders.first() {
-            Some(first) => PathBuf::from(first),
-            None => {
-                let made = dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music"))).ok_or("Couldn't find a music folder on this computer.")?.join("Mochy");
-                settings.shared_folders.push(made.to_string_lossy().into_owned());
-                self.library.update_settings(settings.clone()).await;
-                made
-            }
-        };
-        tokio::fs::create_dir_all(&folder).await.map_err(|_| "Couldn't make the music folder.")?;
-        let stem: String = format!("{} - {}", song.artist_names(), song.title).chars().map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
-        let ext = extension_for(&mime);
-        let mut path = folder.join(format!("{stem}.{ext}"));
-        let mut n = 2;
-        while path.exists() {
-            path = folder.join(format!("{stem} ({n}).{ext}"));
-            n += 1;
-        }
-        tokio::fs::write(&path, &bytes).await.map_err(|_| "Couldn't save the song. Check there's space on this computer.")?;
-        self.local.rescan(settings.shared_folders.clone()).await;
-        Ok(format!("Saved \u{201c}{}\u{201d} to this computer.", song.title))
-    }
-
-    pub fn stream_client(&self) -> &reqwest::Client {
-        &self.stream
     }
 
     // steering another device
