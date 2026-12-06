@@ -863,7 +863,7 @@ impl LinkHub {
             },
             "/changes" if req.method == "POST" => {
                 if device.mirror_library {
-                    self.apply_incoming(&req.json()).await;
+                    self.apply_incoming(&req.json(), device.kind != KIND).await;
                 }
                 Response::ok()
             }
@@ -1067,7 +1067,8 @@ impl LinkHub {
         true
     }
 
-    async fn apply_incoming(&self, body: &Value) {
+    // phone_clock for an android device, whose play times are its wall clock
+    async fn apply_incoming(&self, body: &Value, phone_clock: bool) {
         let rows = body.get("rows").and_then(|r| r.get("song")).and_then(|s| s.as_array()).cloned().unwrap_or_default();
         let mut artists: HashMap<String, String> = HashMap::new();
         for a in body.get("rows").and_then(|r| r.get("artist")).and_then(|s| s.as_array()).into_iter().flatten() {
@@ -1109,7 +1110,11 @@ impl LinkHub {
             .and_then(|v| v.as_array())
             .map(|a| {
                 a.iter()
-                    .filter_map(|p| Some((p.get("songId")?.as_str()?.to_string(), p.get("timestamp")?.as_i64()?)))
+                    .filter_map(|p| {
+                        let at = p.get("timestamp")?.as_i64()?;
+                        let at = if phone_clock { snapshot::phone_to_utc(at) } else { at };
+                        Some((p.get("songId")?.as_str()?.to_string(), at, p.get("playTime").and_then(|v| v.as_i64()).unwrap_or(0)))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -1688,7 +1693,7 @@ impl LinkHub {
             let extra = if first { self.library.all_liked().await } else { Vec::new() };
             let playlists = self.library.own_playlists().await;
             if !entries.is_empty() || !extra.is_empty() || !playlists.is_empty() {
-                let body = snapshot::changes_body(&entries, &songs, &extra, &playlists);
+                let body = snapshot::changes_body(&entries, &songs, &extra, &playlists, device.kind != KIND);
                 let sent = self.signed(&self.client, format!("{}/changes", base), (&live.id, &live.key), Some(&body)).send().await;
                 match sent {
                     Ok(r) if r.status().is_success() => {
@@ -1754,7 +1759,8 @@ impl LinkHub {
         // the phone's copies of this computer's own playlists aren't brought back as if they were the phone's
         let echo = format!("pc:{}:", self.id());
         remote.playlists.retain(|(pid, _, _)| !pid.starts_with(&echo));
-        let newest = remote.events.iter().map(|(_, at)| *at).max().unwrap_or(device.events_mark);
+        // on the clock the device writes its own plays with, so the next read asks only for what came after it
+        let newest = remote.events_mark.unwrap_or(device.events_mark);
         let songs = remote.songs.clone();
         let liked = remote.liked.len();
         let lists = remote.playlists.len();
@@ -2190,7 +2196,7 @@ impl LinkHub {
             let lists = playlists_mark(&playlists);
             if !entries.is_empty() || lists != state.lists {
                 // only what changed since the last upload, so the phone takes each one once and in order
-                let mut body = snapshot::changes_body(&entries, &songs, &[], &playlists);
+                let mut body = snapshot::changes_body(&entries, &songs, &[], &playlists, true);
                 body["from"] = json!(self.me);
                 body["head"] = json!(head);
                 let name = format!("mochy-computer-{}-{}.json", self.me, chrono::Utc::now().format("%Y%m%d-%H%M%S"));

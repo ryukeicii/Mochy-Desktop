@@ -46,6 +46,22 @@ pub struct LocalPlaylist {
 pub struct PlayEvent {
     pub song_id: String,
     pub played_at: i64,
+    // how long it was really heard, from this computer's own listen or the device's playTime, 0 when nobody said
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub play_time: i64,
+}
+
+fn is_zero(v: &i64) -> bool {
+    *v == 0
+}
+
+// the song playing right now and how much of it was heard, written down as it goes so quitting or a crash doesn't lose it before the next song starts
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingListen {
+    pub song: SongItem,
+    pub started_at: i64,
+    pub listened_ms: i64,
 }
 
 // a song dropped in its first seconds, so it and an artist skipped again and again stay out of recommendations for a while (ListeningSignals.kt)
@@ -97,14 +113,18 @@ pub struct RemoteLibrary {
     pub liked: Vec<(String, i64)>,
     pub known: HashSet<String>,
     pub playlists: Vec<(String, String, Vec<String>)>,
-    pub events: Vec<(String, i64)>,
+    // song, when it was played (utc) and how long it was heard
+    pub events: Vec<(String, i64, i64)>,
+    // the newest play's time as the device itself wrote it, for asking only for what came after next time
+    pub events_mark: Option<i64>,
 }
 
 // what another device pushed here, the songs it talks about, its plays and what it liked or unliked
 #[derive(Clone, Debug, Default)]
 pub struct IncomingChanges {
     pub songs: Vec<SongItem>,
-    pub plays: Vec<(String, i64)>,
+    // song, when (utc) and how long it was heard
+    pub plays: Vec<(String, i64, i64)>,
     pub liked: Vec<String>,
     pub unliked: Vec<String>,
 }
@@ -492,26 +512,64 @@ impl Library {
         is_liked
     }
 
-    pub async fn record_play(&self, song: SongItem) {
+    // at is when it started, the same moment record_listen later sends to the devices, so a play that comes back from one is known as this one
+    pub async fn record_play(&self, song: SongItem, at: i64) {
         let mut store = self.data.write().await;
-        let now = Self::now_ms();
         let entry = Self::upsert_song(&mut store, &song);
-        entry.last_played_at = Some(now);
+        entry.last_played_at = Some(at);
         entry.play_count += 1;
         store.events.push(PlayEvent {
             song_id: song.id,
-            played_at: now,
+            played_at: at,
+            play_time: 0,
         });
         self.save(&store).await;
     }
 
+    fn pending_path(&self) -> PathBuf {
+        self.data_dir().join("PendingListen.json")
+    }
+
+    fn read_pending(&self) -> Option<PendingListen> {
+        fs::read(self.pending_path()).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    }
+
+    // the song still playing, saved every so often so its listen survives the app closing mid song
+    pub fn checkpoint_listen(&self, pending: &PendingListen) {
+        let path = self.pending_path();
+        if let Ok(json) = serde_json::to_vec(pending) {
+            let tmp = path.with_extension("json.tmp");
+            if fs::write(&tmp, json).is_ok() {
+                let _ = fs::rename(&tmp, &path);
+            }
+        }
+    }
+
+    // a song the app closed in the middle of last time, counted now as the listen it was
+    pub async fn finish_pending_listen(&self) {
+        let pending = self.read_pending();
+        let _ = fs::remove_file(self.pending_path());
+        if let Some(p) = pending {
+            self.record_listen(p.song, p.started_at, p.listened_ms).await;
+        }
+    }
+
     // a play that's over, how long it was really heard, which is what the other devices count towards their stats
     pub async fn record_listen(&self, song: SongItem, started_at: i64, listened_ms: i64) {
+        // this listen is over, so what was saved of it while it played isn't needed any more
+        if self.read_pending().is_some_and(|p| p.started_at == started_at && p.song.id == song.id) {
+            let _ = fs::remove_file(self.pending_path());
+        }
         let skipped = is_skip(&song, listened_ms);
         if listened_ms < 5_000 && !skipped {
             return;
         }
         let mut store = self.data.write().await;
+        // the play it started with; one that already has its time was counted by an earlier call (a checkpoint racing the song's end)
+        let event = store.events.iter().rposition(|e| e.song_id == song.id && e.played_at == started_at);
+        if event.is_some_and(|i| store.events[i].play_time > 0) {
+            return;
+        }
         if skipped {
             let artists = song.artists.iter().map(|a| a.name.clone()).collect();
             store.skips.push(Skip { song_id: song.id.clone(), artists, at: Self::now_ms() });
@@ -521,6 +579,9 @@ impl Library {
             }
         }
         if listened_ms >= 5_000 {
+            if let Some(i) = event {
+                store.events[i].play_time = listened_ms;
+            }
             let entry = Self::upsert_song(&mut store, &song);
             entry.listened_ms += listened_ms;
             if Self::journaled(&song) {
@@ -640,7 +701,7 @@ impl Library {
         for (_, _, ids) in &remote.playlists {
             referenced.extend(ids.iter().cloned());
         }
-        referenced.extend(remote.events.iter().map(|(id, _)| id.clone()));
+        referenced.extend(remote.events.iter().map(|(id, _, _)| id.clone()));
         for id in &referenced {
             if let Some(song) = remote.songs.get(id) {
                 Self::upsert_song(&mut store, song);
@@ -686,9 +747,9 @@ impl Library {
 
         let mut have: HashSet<(String, i64)> = store.events.iter().map(|e| (e.song_id.clone(), e.played_at)).collect();
         let mut added = Vec::new();
-        for (id, at) in remote.events {
+        for (id, at, play_time) in remote.events {
             if store.songs.contains_key(&id) && have.insert((id.clone(), at)) {
-                added.push(PlayEvent { song_id: id, played_at: at });
+                added.push(PlayEvent { song_id: id, played_at: at, play_time });
             }
         }
         for ev in &added {
@@ -726,7 +787,7 @@ impl Library {
             }
         }
         let mut have: HashSet<(String, i64)> = store.events.iter().map(|e| (e.song_id.clone(), e.played_at)).collect();
-        for (id, at) in changes.plays {
+        for (id, at, play_time) in changes.plays {
             if !store.songs.contains_key(&id) || !have.insert((id.clone(), at)) {
                 continue;
             }
@@ -736,8 +797,9 @@ impl Library {
                     entry.last_played_at = Some(at);
                 }
             }
-            store.events.push(PlayEvent { song_id: id, played_at: at });
+            store.events.push(PlayEvent { song_id: id, played_at: at, play_time });
         }
+        store.events.sort_by_key(|e| e.played_at);
         self.save(&store).await;
     }
 
@@ -770,7 +832,7 @@ impl Library {
             .filter(|e| e.played_at >= since)
             .map(|e| {
                 ids.insert(e.song_id.as_str());
-                serde_json::json!({ "songId": e.song_id, "at": e.played_at })
+                serde_json::json!({ "songId": e.song_id, "at": e.played_at, "playTime": e.play_time })
             })
             .collect();
         let songs: Vec<&SongItem> = ids
@@ -1089,10 +1151,17 @@ impl Library {
 
         let mut month_counts: HashMap<String, usize> = HashMap::new();
         let mut total_plays = 0usize;
+        // what was really heard where some device said, the song's length where nobody did
+        let mut total_ms = 0i64;
         for ev in &store.events {
             if ev.played_at >= start_of_month {
                 *month_counts.entry(ev.song_id.clone()).or_insert(0) += 1;
                 total_plays += 1;
+                total_ms += if ev.play_time > 0 {
+                    ev.play_time
+                } else {
+                    store.songs.get(&ev.song_id).and_then(|s| s.item.duration).unwrap_or(200).max(0) * 1000
+                };
             }
         }
 
@@ -1108,11 +1177,8 @@ impl Library {
         top_songs.sort_by(|a, b| b.plays.cmp(&a.plays));
 
         let mut artist_plays: HashMap<String, (Option<String>, usize)> = HashMap::new();
-        let mut total_seconds = 0usize;
         for (id, &plays) in &month_counts {
             if let Some(s) = store.songs.get(id) {
-                let dur = s.item.duration.unwrap_or(200).max(0) as usize;
-                total_seconds += dur * plays;
                 for artist in s.item.artists.iter().take(2) {
                     let entry = artist_plays
                         .entry(artist.name.clone())
@@ -1136,7 +1202,7 @@ impl Library {
         let recap = MonthRecap {
             month_label,
             plays: total_plays,
-            minutes: total_seconds / 60,
+            minutes: (total_ms / 60_000) as usize,
             top_songs,
             top_artists,
         };
@@ -1295,6 +1361,86 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(saved["playlists"][0].get("cover").is_none());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn yt_song(id: &str, secs: i64) -> SongItem {
+        SongItem {
+            id: id.into(),
+            title: format!("Song {id}"),
+            artists: vec![],
+            album: None,
+            duration: Some(secs),
+            thumbnail: String::new(),
+            explicit: false,
+            music_video_type: None,
+            source: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_listen_goes_out_at_the_moment_its_play_was_counted() {
+        let dir = temp_dir("listen");
+        let lib = Library::open(dir.join("Library.json"));
+        let at = Library::now_ms() - 120_000;
+        lib.record_play(yt_song("a", 200), at).await;
+        lib.record_listen(yt_song("a", 200), at, 95_000).await;
+        // a checkpoint that lost the race with the song's end doesn't count it twice
+        lib.record_listen(yt_song("a", 200), at, 95_000).await;
+        let (entries, _, _) = lib.journal_since(0).await;
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].at, entries[0].play_time), (at, 95_000));
+        let store = lib.data.read().await;
+        assert_eq!(store.events.len(), 1);
+        assert_eq!(store.events[0].play_time, 95_000);
+        assert_eq!(store.songs["a"].listened_ms, 95_000);
+        drop(store);
+        // the same play coming back from the phone is the one already here
+        let remote = RemoteLibrary { events: vec![("a".into(), at, 95_000)], ..Default::default() };
+        lib.apply_remote("phone", "Phone", remote, 1).await;
+        assert_eq!(lib.data.read().await.events.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_song_cut_off_by_quitting_is_counted_next_time() {
+        let dir = temp_dir("pending");
+        let path = dir.join("Library.json");
+        let at = Library::now_ms() - 60_000;
+        {
+            let lib = Library::open(path.clone());
+            lib.record_play(yt_song("b", 240), at).await;
+            lib.checkpoint_listen(&PendingListen { song: yt_song("b", 240), started_at: at, listened_ms: 60_000 });
+        }
+        let lib = Library::open(path);
+        lib.finish_pending_listen().await;
+        let (entries, _, _) = lib.journal_since(0).await;
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].song_id.as_str(), entries[0].at, entries[0].play_time), ("b", at, 60_000));
+        assert!(!dir.join("PendingListen.json").exists());
+        // nothing left over to count again
+        lib.finish_pending_listen().await;
+        assert_eq!(lib.journal_since(0).await.0.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_recap_counts_time_really_heard() {
+        let dir = temp_dir("recap");
+        let lib = Library::open(dir.join("Library.json"));
+        let now = Library::now_ms();
+        let remote = RemoteLibrary {
+            songs: [("c".to_string(), yt_song("c", 300)), ("d".to_string(), yt_song("d", 180))].into_iter().collect(),
+            // one play heard for two minutes, one with no time said, which falls back to the song's three minutes
+            events: vec![("c".into(), now - 1_000, 120_000), ("d".into(), now - 2_000, 0)],
+            ..Default::default()
+        };
+        lib.apply_remote("phone", "Phone", remote, 0).await;
+        let recap = lib.snapshot().await.recap;
+        // start of month could fall between the two, only check when both are in it
+        if recap.plays == 2 {
+            assert_eq!(recap.minutes, 5);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

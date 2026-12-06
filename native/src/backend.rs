@@ -3,7 +3,7 @@
 use crate::audio::stream::StreamBuffer;
 use mochy_core::integrations::discord::{Activity, Discord, DiscordStatus};
 use mochy_core::integrations::scrobble::{self, Accounts, Listen};
-use mochy_core::library::{AppSettings, Library, LibrarySnapshot};
+use mochy_core::library::{AppSettings, Library, LibrarySnapshot, PendingListen};
 use mochy_core::modules::{self, Module};
 use mochy_core::profiles::{self, Check, Registry};
 use mochy_core::updater::{self, Prepared, Release};
@@ -261,8 +261,9 @@ enum Request {
     SaveFromDevice(SongItem),
     ToggleLike(SongItem),
     Playlist(PlaylistEdit),
-    RecordPlay(SongItem),
+    RecordPlay { song: SongItem, at: i64 },
     RecordListen { song: SongItem, started_ms: i64, listened_ms: i64 },
+    CheckpointListen(PendingListen),
     GetSettings,
     UpdateSettings(AppSettings),
     StorageStats,
@@ -383,6 +384,8 @@ impl Backend {
                     })
                     .await;
                     link.window_shown();
+                    // a song the app was closed in the middle of last time counts now, and goes to the paired devices with the next sync
+                    library.finish_pending_listen().await;
 
                     // send initial settings and link state right away
                     let initial_settings = library.get_settings().await;
@@ -626,8 +629,12 @@ impl Backend {
                                     }
                                     None
                                 }
-                                Request::RecordPlay(song) => {
-                                    library.record_play(song).await;
+                                Request::RecordPlay { song, at } => {
+                                    library.record_play(song, at).await;
+                                    None
+                                }
+                                Request::CheckpointListen(pending) => {
+                                    library.checkpoint_listen(&pending);
                                     None
                                 }
                                 Request::RecordListen { song, started_ms, listened_ms } => {
@@ -1120,8 +1127,13 @@ impl Backend {
         let _ = self.requests.send(Request::RecordListen { song, started_ms, listened_ms });
     }
 
-    pub fn record_play(&self, song: SongItem) {
-        let _ = self.requests.send(Request::RecordPlay(song));
+    pub fn record_play(&self, song: SongItem, at: i64) {
+        let _ = self.requests.send(Request::RecordPlay { song, at });
+    }
+
+    // the song playing now, so a listen cut short by quitting is still counted at the next start
+    pub fn checkpoint_listen(&self, song: SongItem, started_ms: i64, listened_ms: i64) {
+        let _ = self.requests.send(Request::CheckpointListen(PendingListen { song, started_at: started_ms, listened_ms }));
     }
 
     pub fn update_settings(&self, settings: AppSettings) {
