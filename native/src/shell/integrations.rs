@@ -15,6 +15,9 @@ const LONGEST_WAIT: f64 = 240.0;
 // discord is told at most this often, plus on every song, pause or seek
 const PRESENCE_EVERY: f32 = 15.0;
 
+// seconds heard between saves of the song playing now
+const CHECKPOINT_EVERY: f64 = 30.0;
+
 pub(crate) const GITHUB_URL: &str = "https://github.com/ryukeicii/Mochy-Desktop";
 
 #[derive(Default)]
@@ -25,6 +28,10 @@ pub(crate) struct Integrations {
     listened: f64,
     last_tick: f32,
     started_unix: i64,
+    // the same start in milliseconds, which the play counted here and the listen sent to paired devices both carry
+    started_ms: i64,
+    // how much had been heard when the listen was last written down
+    checkpointed: f64,
     now_sent: bool,
     scrobbled: bool,
     // what discord was last told, and when, so it's only told again when something changed
@@ -45,7 +52,11 @@ impl Integrations {
     // the song that just ended, when it was started and how long it was really heard
     pub fn take_listen(&mut self) -> Option<(SongItem, i64, i64)> {
         let song = self.song.take()?;
-        Some((song, self.started_unix * 1000, (self.listened * 1000.0) as i64))
+        Some((song, self.started_ms, (self.listened * 1000.0) as i64))
+    }
+
+    pub fn started_ms(&self) -> i64 {
+        self.started_ms
     }
 
     pub fn song_started(&mut self, song: &SongItem, now: f32) {
@@ -53,7 +64,9 @@ impl Integrations {
         self.song = Some(song.clone());
         self.listened = 0.0;
         self.last_tick = now;
-        self.started_unix = unix_now();
+        self.started_ms = unix_ms();
+        self.started_unix = self.started_ms / 1000;
+        self.checkpointed = 0.0;
         self.now_sent = false;
         self.scrobbled = false;
         self.presence = None;
@@ -65,6 +78,13 @@ impl Integrations {
         self.last_tick = now;
         if playing {
             self.listened += dt;
+        }
+        // written down every half a minute heard, so closing the app mid song still counts it next time
+        if self.listened - self.checkpointed >= CHECKPOINT_EVERY {
+            if let Some(song) = &self.song {
+                self.checkpointed = self.listened;
+                backend.checkpoint_listen(song.clone(), self.started_ms, (self.listened * 1000.0) as i64);
+            }
         }
         if let Some(song) = song.filter(|s| self.song_id.as_deref() == Some(s.id.as_str())) {
             self.scrobble(backend, settings, song, position, duration, playing);

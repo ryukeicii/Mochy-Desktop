@@ -317,12 +317,12 @@ impl Shell {
             }
             self.lyrics = LyricsState::Finding;
         }
-        self.backend.record_play(song.clone());
         self.lyrics_source = None;
         if let Some((done, started, heard)) = self.integrations.take_listen() {
             self.backend.record_listen(done, started, heard);
         }
         self.integrations.song_started(&song, self.clock_at);
+        self.backend.record_play(song.clone(), self.integrations.started_ms());
         self.current = Some(song);
         self.push_player_mirror(true);
     }
