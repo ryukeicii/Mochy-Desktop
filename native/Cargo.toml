@@ -43,7 +43,8 @@ unicode-normalization = "0.1"
 # the clipboard and file pickers are the desktop's own, and the phone builds go without them for now (see src/system.rs)
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # share copies a song's link as text only, so the image support it brings by default stays off
-arboard = { version = "3", default-features = false }
+# wayland-data-control reads what any wayland app copies; with x11 alone a wayland session pastes the old x11 clipboard, or nothing
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 # file dialog for choosing a playlist cover picture, and xdg-portal avoids pulling gtk or wayland on linux
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 
