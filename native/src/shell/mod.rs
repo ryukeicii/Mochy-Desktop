@@ -6,7 +6,7 @@ mod integrations;
 mod lyrics;
 mod lyrics_anim;
 mod lyrics_menu;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod mpris_bridge;
 mod onboarding;
 mod onboarding_girl;
@@ -222,7 +222,7 @@ pub struct Shell {
     artist_banner_visible: bool,
     backend: Backend,
     images: Images,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     mpris: mpris_bridge::MprisState,
     #[cfg(target_os = "linux")]
     tray: tray_bridge::TrayState,
@@ -407,7 +407,7 @@ impl Shell {
             artist_banner_visible: true,
             backend,
             images: Images::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             mpris: mpris_bridge::MprisState::default(),
             #[cfg(target_os = "linux")]
             tray: tray_bridge::TrayState::default(),
@@ -503,7 +503,7 @@ impl Shell {
             renderer.remove_image(id);
         }
         self.onboarding.sync_resources(gpu, renderer);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.poll_mpris();
         #[cfg(target_os = "linux")]
         self.poll_tray();
@@ -831,7 +831,7 @@ impl Shell {
 
     // keeps the music going while the window is hidden, taking the backend's answers and the player's news with nothing drawn
     pub fn background(&mut self, time: f32) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.poll_mpris();
         #[cfg(target_os = "linux")]
         self.poll_tray();
@@ -842,7 +842,7 @@ impl Shell {
         self.take_side_replies();
         self.tick_playback(time);
         self.tick_clock(time);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.sync_mpris();
         #[cfg(target_os = "linux")]
         self.sync_tray();
@@ -1288,7 +1288,7 @@ impl Shell {
         profiles::draw_gate(self, ui, scene, text, m.width, m.height);
         window_controls::draw(self, ui, scene, text, m.width);
         self.push_player_mirror(false);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.sync_mpris();
         #[cfg(target_os = "linux")]
         self.sync_tray();

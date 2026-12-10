@@ -1,8 +1,10 @@
-// the shell's side of the linux media controls, turning mpris commands into playback and keeping what mpris shows in step
+// the shell's side of the media controls, mpris on linux and applescript on macos, turning their commands into playback and keeping what they show in step
 
 use std::time::{Duration, Instant};
 
-use super::{Shell, WindowRequest};
+#[cfg(target_os = "linux")]
+use super::WindowRequest;
+use super::Shell;
 use crate::mpris::{estimated_position_secs, MprisCommand, MprisLoop, MprisPlayback, MprisService, MprisSnapshot, MprisTrack};
 
 // how far the reported position may drift from mpris's own clock before it hears the real one
@@ -44,7 +46,9 @@ impl Shell {
         for cmd in cmds {
             match cmd {
                 // raise goes through the tray's show, which also brings back a window hidden to the tray
+                #[cfg(target_os = "linux")]
                 MprisCommand::Raise => self.window_request = Some(WindowRequest::Show),
+                #[cfg(target_os = "linux")]
                 MprisCommand::Quit => self.window_request = Some(WindowRequest::Quit),
                 _ if self.profiles.gate => {}
                 MprisCommand::Play => self.resume_or_retry(),
