@@ -1316,7 +1316,7 @@ impl InnerTube {
             .iter()
             .filter(|f| {
                 let mime = f.get("mimeType").string().unwrap_or_default();
-                (mime.starts_with("audio/mp4") || mime.starts_with("audio/webm"))
+                supported_audio_mime(&mime)
                     && f.get("url").string().is_some()
             })
             .collect();
@@ -1910,6 +1910,39 @@ impl InnerTube {
             params: endpoint.get("params").string(),
             index: None,
         })
+    }
+}
+
+// Symphonia's enabled AAC decoder handles AAC-LC. YouTube can also list other
+// codecs inside an MP4 container, so don't label those streams AAC and hand
+// them to a decoder that cannot open them.
+fn supported_audio_mime(mime: &str) -> bool {
+    if !mime.starts_with("audio/mp4") {
+        return false;
+    }
+    let lower = mime.to_ascii_lowercase();
+    match lower.split_once("codecs=") {
+        Some((_, codecs)) => codecs
+            .trim_matches(['\'', '"', ' '])
+            .split(',')
+            .any(|codec| codec.trim() == "mp4a.40.2"),
+        // Older player responses sometimes omit codecs. audio/mp4 is the
+        // client's AAC-only response format in that case.
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod stream_format_tests {
+    use super::supported_audio_mime;
+
+    #[test]
+    fn only_selects_mp4_aac_lc_streams() {
+        assert!(supported_audio_mime("audio/mp4; codecs=\"mp4a.40.2\""));
+        assert!(supported_audio_mime("audio/mp4"));
+        assert!(!supported_audio_mime("audio/mp4; codecs=\"ac-3\""));
+        assert!(!supported_audio_mime("audio/mp4; codecs=\"mp4a.40.5\""));
+        assert!(!supported_audio_mime("audio/webm; codecs=\"opus\""));
     }
 }
 
