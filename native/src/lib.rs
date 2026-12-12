@@ -4,6 +4,7 @@ mod audio;
 mod backend;
 mod canvas;
 mod gfx;
+mod i18n;
 #[cfg(target_os = "linux")]
 mod gnome_panel;
 mod images;

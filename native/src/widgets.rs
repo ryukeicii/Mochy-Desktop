@@ -166,7 +166,8 @@ pub fn text_field<'a>(ui: &mut Ui, me: Id, value: &mut String, opts: TextFieldOp
     };
     let caret_on = focused && ((ui.time() * 2.0) as i32 % 2 == 0);
     let content = if value.is_empty() {
-        let label = if caret_on { format!("|{}", opts.placeholder) } else { opts.placeholder.to_string() };
+        let placeholder = crate::i18n::tr(opts.placeholder.into());
+        let label = if caret_on { format!("|{placeholder}") } else { placeholder.into_owned() };
         text(label, font(opts.font_size, Color::WHITE.with_alpha(0.42 + 0.08 * focus_t)).tracking(0.0).lines(1))
     } else {
         let shown = if caret_on { format!("{value}|") } else { value.clone() };

@@ -6,7 +6,7 @@ use super::Covers;
 use crate::backend::LOCAL_LIKED_ID;
 use crate::gfx::Color;
 use crate::theme::{bold, font, SURFACE, TEXT, TEXT_SECONDARY};
-use crate::ui::{col, div, icon, id_at, id_pair, image, row, text, El, Ui};
+use crate::ui::{col, div, icon, id_at, id_pair, image, row, text, text_raw, El, Ui};
 use crate::widgets::{bounce, hover};
 use mochy_core::library::{LibrarySnapshot, PlaylistSummary};
 use mochy_core::youtube::models::{FeedSection, SongItem, YTItem};
@@ -183,9 +183,9 @@ fn header<'a>(ui: &mut Ui, covers: &mut Covers<'_>, section: &'a FeedSection, in
     let seed = section.thumbnail.as_deref().and_then(|url| covers.get(url, HEADER_COVER, HEADER_COVER));
     let mut titles = col().min_w(0.0);
     if let Some(label) = section.label.as_deref().filter(|l| !l.is_empty()) {
-        titles = titles.child(text(label, font(12.5, Color::WHITE.with_alpha(0.45)).tracking(-0.02).lines(1)));
+        titles = titles.child(text_raw(label, font(12.5, Color::WHITE.with_alpha(0.45)).tracking(-0.02).lines(1)));
     }
-    titles = titles.child(text(section.title.as_str(), bold(18.0, Color::WHITE.with_alpha(0.69 + 0.31 * h)).tracking(-0.06).line_height(1.2).lines(1)));
+    titles = titles.child(text_raw(crate::i18n::tr(section.title.as_str().into()), bold(18.0, Color::WHITE.with_alpha(0.69 + 0.31 * h)).tracking(-0.06).line_height(1.2).lines(1)));
     let mut head = row()
         .self_start()
         .gap(8.0)
@@ -261,7 +261,7 @@ fn cover_card<'a>(ui: &mut Ui, covers: &mut Covers<'_>, item: &'a YTItem, shelf:
             words
                 .margin(8.0, 0.0, 0.0, 0.0)
                 .min_w(0.0)
-                .child(text(item.title(), font(13.0, TEXT).lines(1)))
+                .child(text_raw(item.title(), font(13.0, TEXT).lines(1)))
                 .child(text(subtitle(item), font(11.5, TEXT_SECONDARY).lines(1)).margin(2.0, 0.0, 0.0, 0.0)),
         )
 }
@@ -354,7 +354,7 @@ fn collection_card<'a>(ui: &mut Ui, covers: &mut Covers<'_>, item: &'a YTItem, s
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(item.title(), bold(15.0, TEXT).line_height(1.2).lines(2)))
+                .child(text_raw(item.title(), bold(15.0, TEXT).line_height(1.2).lines(2)))
                 .child(text(subtitle(item), font(12.5, Color::WHITE.with_alpha(0.68)).lines(1)).margin(2.0, 0.0, 0.0, 0.0)),
         )
         .child(icon("chevron", 16.0, Color::WHITE.with_alpha(0.8)));
@@ -417,7 +417,7 @@ fn track_row<'a>(ui: &mut Ui, covers: &mut Covers<'_>, song: &'a SongItem, shelf
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(song.title.as_str(), font(14.5, Color::WHITE.with_alpha(0.92)).tracking(-0.03).lines(1)))
+                .child(text_raw(song.title.as_str(), font(14.5, Color::WHITE.with_alpha(0.92)).tracking(-0.03).lines(1)))
                 .child(text(song.artist_names(), font(12.0, Color::WHITE.with_alpha(0.5)).lines(1)).margin(2.0, 0.0, 0.0, 0.0)),
         )
 }

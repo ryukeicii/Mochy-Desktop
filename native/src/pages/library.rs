@@ -6,7 +6,7 @@ use super::{Covers, Opened};
 use crate::backend::{Backend, CollectionId, PlaylistEdit, LOCAL_LIKED_ID};
 use crate::gfx::Color;
 use crate::theme::{bold, font, ACCENT, HOVER, SURFACE, TEXT, TEXT_SECONDARY, TEXT_TERTIARY};
-use crate::ui::{col, div, icon, id, id_at, row, sub, text, Curve, El, Ui};
+use crate::ui::{col, div, icon, id, id_at, row, sub, text, text_raw, Curve, El, Ui};
 use crate::widgets::{bounce, hover};
 use mochy_core::library::{LibrarySnapshot, PlaylistSummary};
 use mochy_core::youtube::models::{PlaylistItem, SongItem, YTItem};
@@ -293,9 +293,9 @@ fn stats_card<'a>(covers: &mut Covers<'_>, snap: &'a LibrarySnapshot, width: f32
         .grow(1.0)
         .min_w(0.0)
         .gap(14.0)
-        .child(text(format!("{} so far", recap.month_label), bold(13.0, TEXT).tracking(0.02)))
+        .child(text(crate::i18n::tr(format!("{} so far", recap.month_label).into()), bold(13.0, TEXT).tracking(0.02)))
         .child(numbers)
-        .child_if(!artists.is_empty(), || text(format!("Most played: {artists}"), font(13.5, TEXT_SECONDARY).lines(1)));
+        .child_if(!artists.is_empty(), || text(crate::i18n::tr(format!("Most played: {artists}").into()), font(13.5, TEXT_SECONDARY).lines(1)));
     let body = if wide { row().w_full().gap(24.0).align_center().child(words).child(stack) } else { row().w_full().child(words) };
     col().w_full().p(24.0).radius(30.0).bg_vertical(Color::hex(0x232326), Color::hex(0x18181a)).child(body)
 }
@@ -371,7 +371,7 @@ fn song_list<'a>(ui: &mut Ui, covers: &mut Covers<'_>, songs: &'a [SongItem], ma
                 .align_center()
                 .bg(Color::WHITE.with_alpha(0.05 * lit))
                 .child(art)
-                .child(col().grow(1.0).min_w(0.0).gap(3.0).child(text(song.title.as_str(), bold(14.5, TEXT).lines(1))).child(text(song.artist_names(), font(12.5, TEXT_SECONDARY).lines(1)))),
+                .child(col().grow(1.0).min_w(0.0).gap(3.0).child(text_raw(song.title.as_str(), bold(14.5, TEXT).lines(1))).child(text(song.artist_names(), font(12.5, TEXT_SECONDARY).lines(1)))),
         );
     }
     list
@@ -517,7 +517,7 @@ fn playlist_tile<'a>(
         .bg(Color::WHITE.with_alpha(0.06 * h))
         .scale(press)
         .child(art)
-        .child(col().margin(10.0, 0.0, 0.0, 0.0).min_w(0.0).child(text(playlist.name.as_str(), bold(13.5, TEXT).lines(1))).child(sub_row))
+        .child(col().margin(10.0, 0.0, 0.0, 0.0).min_w(0.0).child(text_raw(playlist.name.as_str(), bold(13.5, TEXT).lines(1))).child(sub_row))
 }
 
 fn device_tile<'a>(ui: &mut Ui, covers: &mut Covers<'_>, playlist: &'a PlaylistSummary, choice: Option<&'a CoverChoice>, index: usize, action: &mut LibraryAction) -> El<'a> {
@@ -558,7 +558,7 @@ fn device_tile<'a>(ui: &mut Ui, covers: &mut Covers<'_>, playlist: &'a PlaylistS
             col()
                 .margin(10.0, 0.0, 0.0, 0.0)
                 .min_w(0.0)
-                .child(text(playlist.name.as_str(), bold(13.5, TEXT).lines(1)))
+                .child(text_raw(playlist.name.as_str(), bold(13.5, TEXT).lines(1)))
                 .child(text(detail, font(12.0, TEXT_SECONDARY).lines(1)).margin(2.0, 0.0, 0.0, 0.0)),
         )
 }
@@ -621,7 +621,7 @@ fn cover_picker<'a>(
                 .grow(1.0)
                 .min_w(0.0)
                 .child(text("Playlist cover", bold(15.0, TEXT).lines(1)))
-                .child(text(playlist.name.as_str(), font(12.0, TEXT_SECONDARY).lines(1)).margin(1.0, 0.0, 0.0, 0.0)),
+                .child(text_raw(playlist.name.as_str(), font(12.0, TEXT_SECONDARY).lines(1)).margin(1.0, 0.0, 0.0, 0.0)),
         )
         .child(
             row()

@@ -7,7 +7,7 @@ use crate::backend::ArtistData;
 use crate::canvas::{apple_art, apple_art_format, ArtistEditorial};
 use crate::gfx::{Color, Fill, ImageId, Rect};
 use crate::theme::{bold, font, SURFACE, TEXT, TEXT_SECONDARY};
-use crate::ui::{col, div, icon, id, image, paint, row, sub, text, El, Painter, Ui};
+use crate::ui::{col, div, icon, id, image, paint, row, sub, text, text_raw, El, Painter, Ui};
 use crate::widgets::{bounce, hover};
 use mochy_core::youtube::models::{ArtistPage, SongItem, YTItem};
 
@@ -152,7 +152,7 @@ impl ArtistView {
         let logo_fade = ui.flag(sub(id("artist-logo-fade"), id(&self.id)), logo.is_some(), 0.35);
         let heading = match logo {
             Some((img, lw, lh)) => image(img).size(lw, lh).no_shrink().opacity(logo_fade).margin(0.0, 0.0, 6.0, 0.0),
-            None => text(self.name.as_str(), bold(64.0, TEXT).tracking(-0.05).lines(2)),
+            None => text_raw(self.name.as_str(), bold(64.0, TEXT).tracking(-0.05).lines(2)),
         };
         let name_block = col()
             .grow(1.0)
@@ -173,7 +173,7 @@ impl ArtistView {
             None => page = page.child(text("Opening...", font(14.0, TEXT_SECONDARY)).margin(20.0, 0.0, 0.0, frame.content_x + 32.0)),
             Some(Err(message)) => {
                 let retry = pill(ui, "artist-retry", "update", "Try again");
-                page = page.child(col().gap(14.0).pad(20.0, 0.0, 0.0, frame.content_x + 32.0).child(text(message.clone(), font(14.0, TEXT_SECONDARY))).child(retry));
+                page = page.child(col().gap(14.0).pad(20.0, 0.0, 0.0, frame.content_x + 32.0).child(text(crate::i18n::tr(message.clone().into()), font(14.0, TEXT_SECONDARY))).child(retry));
             }
             Some(Ok(data)) => {
                 page = page.child(self.cards(ui, covers, data, frame, &mut action));

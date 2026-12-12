@@ -675,7 +675,7 @@ impl Hero {
                     let t = format_song_title(res);
                     (lbl.to_string(), None, t, res_playing)
                 }
-                _ => ("Gacha here!".to_string(), None, "Random plays".to_string(), false),
+                _ => ("Gacha here!".to_string(), None, crate::i18n::tr_str("Random plays").to_string(), false),
             }
         } else {
             let is_playing = playing && card.song.as_ref().is_some_and(|s| current.is_some_and(|c| c.id == s.id));
@@ -692,14 +692,14 @@ impl Hero {
 
         let label_line = if is_greeting {
             let mut r = row().gap(7.0).margin(4.0, 0.0, 0.0, 0.0);
-            r = r.child(text(reason, bold(sub_size, Color::WHITE.with_alpha(0.6)).tracking(-0.05).lines(1)));
+            r = r.child(text(crate::i18n::tr(reason.into()), bold(sub_size, Color::WHITE.with_alpha(0.6)).tracking(-0.05).lines(1)));
             if let Some(sub) = subject {
                 r = r.child(text(sub, bold(sub_size, Color::WHITE.with_alpha(0.6)).tracking(-0.05).lines(1)));
             }
             r
         } else {
             let mut r = row().gap(7.0).margin(0.0, 0.0, 5.0, 0.0);
-            r = r.child(text(reason, bold(15.0, Color::WHITE.with_alpha(0.72)).tracking(-0.04).lines(1)));
+            r = r.child(text(crate::i18n::tr(reason.into()), bold(15.0, Color::WHITE.with_alpha(0.72)).tracking(-0.04).lines(1)));
             if let Some(img) = label_cover_img {
                 let rad = if card.round_label_cover { 9.5 } else { 5.0 };
                 r = r.child(image(img).size(19.0, 19.0).radius(rad));
@@ -710,6 +710,8 @@ impl Hero {
             r
         };
 
+        // the greeting is the app's own words, every other title is a song's or a page's
+        let title = if is_greeting { crate::i18n::tr(title.into()).into_owned() } else { title };
         let title_el = text(title, bold(title_size, TEXT).tracking(-0.05).line_height(1.06).lines(2));
 
         // frosted white pill button matching .hero-pill-btn

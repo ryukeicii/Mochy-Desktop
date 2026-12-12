@@ -2128,6 +2128,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "symphonia-opus",
+ "sys-locale",
  "taffy",
  "tokio",
  "unicode-normalization",

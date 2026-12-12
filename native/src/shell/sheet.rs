@@ -394,8 +394,8 @@ fn action_clicks(shell: &mut Shell, ui: &Ui, target: Target) {
                 shell.backend.save_from_device(song.clone());
                 shell.toast("Copying from the phone...".into());
             }
-            Some("local") => shell.toast("u sure bud its already exist in ur device.".into()),
-            _ => shell.toast("downloadin... 67%... failed, not yet on desktop".into()),
+            Some("local") => shell.toast("This song is already on this computer.".into()),
+            _ => shell.toast("Downloads aren't available on desktop yet.".into()),
         },
         (Act::PlayNext, Target::Song { song, .. }) => {
             let again = shell.current.as_ref().is_some_and(|c| c.id == song.id);
@@ -421,7 +421,7 @@ fn action_clicks(shell: &mut Shell, ui: &Ui, target: Target) {
                 shell.full_open = false;
                 shell.open(Opened { id: CollectionId::Album(album.id), title: album.name, cover: Some(song.thumbnail.clone()) }, ui.clicked_rect());
             }
-            None => shell.toast("oh uh its not in album".into()),
+            None => shell.toast("This song isn't part of an album.".into()),
         },
         (Act::ViewArtist, _) => {
             let artists = match &target {
@@ -724,7 +724,7 @@ fn confirm_delete<'a>(ui: &mut Ui, target: &Target) -> (Vec<El<'a>>, f32) {
         Target::Own { name, .. } => name.clone(),
         _ => String::new(),
     };
-    let note = text(format!("\u{201c}{name}\u{201d} will be gone from this computer. Its songs stay in your library."), font(13.0, TEXT_SECONDARY).line_height(1.35)).w_full().h(NOTE_H).px(4.0);
+    let note = text(crate::i18n::tr(format!("\u{201c}{name}\u{201d} will be gone from this computer. Its songs stay in your library.").into()), font(13.0, TEXT_SECONDARY).line_height(1.35)).w_full().h(NOTE_H).px(4.0);
     (vec![head(ui, "Delete this playlist?"), note, wide_button(ui, id("sheet-confirm"), "Delete", true, true), wide_button(ui, id("sheet-cancel"), "Keep it", true, false)], ph)
 }
 

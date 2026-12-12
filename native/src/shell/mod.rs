@@ -20,6 +20,7 @@ mod profiles;
 mod player;
 mod queue;
 mod remote;
+pub(crate) mod hangul;
 pub(crate) mod romanize;
 mod settings;
 mod settings_integrations;
@@ -452,6 +453,8 @@ impl Shell {
     }
 
     pub(crate) fn apply_settings(&mut self) {
+        crate::i18n::set_choice(settings_prefs::language(&self.settings));
+        romanize::HANGUL.store(settings_prefs::hangul_readings(&self.settings), std::sync::atomic::Ordering::Relaxed);
         self.player.set_eq(settings_prefs::build_eq_settings(&self.settings));
         self.player.set_crossfade(settings_prefs::crossfade_secs(&self.settings));
         self.player.set_output(play_on::picked_output(self));

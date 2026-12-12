@@ -127,7 +127,7 @@ fn render_main<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
         .radius(28.0)
         .bg(FIELD_BG)
         .child(hero_graphic)
-        .child(text("connect ur fon here (veri unstabel)", bold(16.5, TEXT).align(crate::gfx::Align::Center)));
+        .child(text("Connect your phone here (beta)", bold(16.5, TEXT).align(crate::gfx::Align::Center)));
 
     let mut list_section = col().w_full();
     if !devices.is_empty() {
@@ -186,7 +186,7 @@ fn render_main<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
                         .min_w(0.0)
                         .gap(3.0)
                         .child(text(dev.name.clone(), bold(14.0, TEXT).lines(1)))
-                        .child(row().gap(6.0).align_center().child(dot).child(text(status_txt, font(12.0, TEXT_SECONDARY).lines(1)))),
+                        .child(row().gap(6.0).align_center().child(dot).child(text(crate::i18n::tr(status_txt.into()), font(12.0, TEXT_SECONDARY).lines(1)))),
                 )
                 .child(ctrl_btn)
                 .child(
@@ -259,7 +259,7 @@ fn render_main<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     }
 
     let note_el = shell.settings_ui.devices.pair_note.as_ref().map(|(msg, err)| {
-        text(msg.clone(), font(12.5, if *err { RED } else { GREEN })).margin(8.0, 0.0, 0.0, 8.0)
+        text(crate::i18n::tr(msg.clone().into()), font(12.5, if *err { RED } else { GREEN })).margin(8.0, 0.0, 0.0, 8.0)
     });
 
     col()
@@ -452,7 +452,7 @@ fn render_add<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
     };
 
     let note_el = shell.settings_ui.devices.pair_note.as_ref().map(|(msg, err)| {
-        text(msg.clone(), font(12.5, if *err { RED } else { TEXT_SECONDARY })).margin(10.0, 0.0, 0.0, 4.0)
+        text(crate::i18n::tr(msg.clone().into()), font(12.5, if *err { RED } else { TEXT_SECONDARY })).margin(10.0, 0.0, 0.0, 4.0)
     });
 
     col()
@@ -529,7 +529,7 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
             .p(14.0)
             .gap(10.0)
             .align_center()
-            .child(text(format!("Unlink {}?", dev.name), bold(13.5, TEXT)).grow(1.0))
+            .child(text(crate::i18n::tr(format!("Unlink {}?", dev.name).into()), bold(13.5, TEXT)).grow(1.0))
             .child(action_pill(ui, id("devd-unlink-cancel"), "Cancel", false, false))
             .child(action_pill(ui, id("devd-unlink-yes"), "Unlink", true, false))
     } else {
@@ -547,7 +547,7 @@ fn render_detail<'a>(shell: &mut Shell, ui: &mut Ui, dev_id: &str) -> El<'a> {
                 .margin(4.0, 0.0, 18.0, 0.0)
                 .child(row().size(56.0, 56.0).radius(28.0).center().bg(FIELD_BG).child(icon("swap", 24.0, TEXT)))
                 .child(text(dev.name.clone(), bold(20.0, TEXT)))
-                .child(text(status_line, font(13.0, if dev.live { GREEN } else { TEXT_SECONDARY }))),
+                .child(text(crate::i18n::tr(status_line.into()), font(13.0, if dev.live { GREEN } else { TEXT_SECONDARY }))),
         )
         .child(
             row()

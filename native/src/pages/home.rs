@@ -288,11 +288,12 @@ fn playlist_card(summary: &PlaylistSummary) -> PlaylistItem {
 }
 
 fn song_count(count: usize) -> String {
-    match count {
+    let words = match count {
         0 => "No songs yet".into(),
         1 => "1 song".into(),
         n => format!("{n} songs"),
-    }
+    };
+    crate::i18n::tr(words.into()).into_owned()
 }
 
 #[cfg(test)]

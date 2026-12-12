@@ -495,7 +495,8 @@ impl Backend {
                                         }
                                     };
                                     if let Some(ref mut found) = best {
-                                        crate::shell::romanize::populate_romanisation(found).await;
+                                        let hangul = crate::shell::romanize::HANGUL.load(std::sync::atomic::Ordering::Relaxed);
+                                        crate::shell::romanize::populate_romanisation(found, hangul, crate::i18n::korean()).await;
                                     }
                                     Some(Reply::Lyrics { song_id, lyrics: best, picked })
                                 }
@@ -1557,11 +1558,12 @@ async fn load_collection(innertube: &InnerTube, library: &Library, id: &Collecti
 }
 
 fn song_count_label(count: usize) -> String {
-    match count {
+    let words = match count {
         0 => "No songs yet".into(),
         1 => "1 song".into(),
         n => format!("{n} songs"),
-    }
+    };
+    crate::i18n::tr(words.into()).into_owned()
 }
 
 // asks the user for a picture, crops it to a 720px square in playlist_covers, and updates the library

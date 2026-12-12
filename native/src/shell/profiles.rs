@@ -264,7 +264,7 @@ fn passcode_pad<'a>(shell: &mut Shell, ui: &mut Ui, profiles: &[Profile], asked:
         .gap(22.0)
         .align_center()
         .child(avatar(p, 88.0))
-        .child(text(note, font(15.0, if shell.profiles.note.is_some() { Color::hex(0xff8a80) } else { TEXT_SECONDARY })))
+        .child(text(crate::i18n::tr(note.into()), font(15.0, if shell.profiles.note.is_some() { Color::hex(0xff8a80) } else { TEXT_SECONDARY })))
         .child(dots)
         .child(pad.margin(10.0, 0.0, 0.0, 0.0))
         .child(row().id(id("pin-cancel")).px(16.0).py(8.0).radius(999.0).bg(Color::WHITE.with_alpha(0.06 * cancel_lit)).child(text("Back", bold(14.0, TEXT_SECONDARY))))

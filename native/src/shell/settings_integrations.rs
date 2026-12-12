@@ -104,7 +104,7 @@ fn hub<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     }
     let mut note = None;
     if let Some(err) = shell.integrations.last_error.clone() {
-        note = Some(text(format!("{err} didn't take the last scrobble. It'll keep trying with the next song."), font(12.5, TEXT_SECONDARY)).margin(10.0, 0.0, 0.0, 8.0));
+        note = Some(text(crate::i18n::tr(format!("{err} didn't take the last scrobble. It'll keep trying with the next song.").into()), font(12.5, TEXT_SECONDARY)).margin(10.0, 0.0, 0.0, 8.0));
     }
 
     col()
@@ -279,7 +279,7 @@ fn discord_preview<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                 .child(row().justify_between().child(text(clock(position), font(11.0, DC_MUTED))).child(text(clock(duration), font(11.0, DC_MUTED)))),
         )
     } else if a.start_ms.is_some() {
-        Some(text(format!("{} elapsed", clock(position)), font(12.0, DC_MUTED)).margin(8.0, 0.0, 0.0, 0.0))
+        Some(text(crate::i18n::tr(format!("{} elapsed", clock(position)).into()), font(12.0, DC_MUTED)).margin(8.0, 0.0, 0.0, 0.0))
     } else {
         None
     };
@@ -332,7 +332,7 @@ fn lastfm_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
             .gap(12.0)
             .align_center()
             .child(light_badge("check"))
-            .child(text(format!("Signed in as {user}"), bold(14.0, TEXT)).grow(1.0).min_w(0.0))
+            .child(text(crate::i18n::tr(format!("Signed in as {user}").into()), bold(14.0, TEXT)).grow(1.0).min_w(0.0))
             .child(action_pill(ui, id("lfm-disconnect"), "Disconnect", true, false))
     };
     let mut keys = card_group().pad(14.0, 14.0, 14.0, 14.0).gap(10.0);
@@ -391,7 +391,7 @@ fn listenbrainz_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
                 .gap(12.0)
                 .align_center()
                 .child(light_badge("check"))
-                .child(text(format!("Signed in as {user}"), bold(14.0, TEXT)).grow(1.0).min_w(0.0))
+                .child(text(crate::i18n::tr(format!("Signed in as {user}").into()), bold(14.0, TEXT)).grow(1.0).min_w(0.0))
                 .child(action_pill(ui, id("lb-disconnect"), "Disconnect", true, false)),
         )
     };

@@ -10,8 +10,9 @@ use crate::widgets::icon_button;
 const SHOWN_FOR: f32 = 6.0;
 
 impl Shell {
+    // toasts are the app's own words, so their formatted lines read in the app's language too
     pub(crate) fn toast(&mut self, message: String) {
-        self.toast = Some((message, None));
+        self.toast = Some((crate::i18n::tr(message.into()).into_owned(), None));
     }
 }
 

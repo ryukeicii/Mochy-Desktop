@@ -702,7 +702,7 @@ fn build_phone_allset<'a>(shell: &Shell, age: f32, anim: bool) -> El<'a> {
         .center()
         .gap(30.0)
         .child(avatar.scale(0.84 + 0.16 * pop).opacity(pop))
-        .child(text(format!("all set, {display_name}!"), bold(28.0, TEXT).tracking(-0.02)).opacity(pop))
+        .child(text(crate::i18n::tr(format!("all set, {display_name}!").into()), bold(28.0, TEXT).tracking(-0.02)).opacity(pop))
 }
 
 // screen 2, import from your favourite music app
@@ -785,7 +785,7 @@ fn draw_importer(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system:
         .pad(top_inset, left_x, 44.0, left_x)
         .child(crumb)
         .child(
-            text("Lets Import from your fav music app", bold(38.0, TEXT).tracking(-0.03))
+            text("Let's import from your favorite music app", bold(38.0, TEXT).tracking(-0.03))
                 .margin(42.0, 0.0, 28.0, 0.0)
                 .opacity(h_a)
                 .offset(0.0, h_y),
@@ -942,7 +942,7 @@ fn draw_profile(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: 
         .h_full()
         .pad(top_inset, left_x, 44.0, left_x)
         .child(crumb)
-        .child(text("Lets create your profile", bold(40.0, TEXT).tracking(-0.03)).margin(42.0, 0.0, 4.0, 0.0).opacity(h1_a).offset(0.0, h1_y))
+        .child(text("Let's create your profile", bold(40.0, TEXT).tracking(-0.03)).margin(42.0, 0.0, 4.0, 0.0).opacity(h1_a).offset(0.0, h1_y))
         .child(text("make it cool", bold(22.0, TEXT)).margin(0.0, 0.0, 36.0, 0.0).opacity(h2_a).offset(0.0, h2_y))
         .child(card)
         .child(next_btn);
@@ -1085,7 +1085,7 @@ fn draw_welcome(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: 
                 .grow(1.0)
                 .justify_center()
                 .gap(28.0)
-                .child(text(format!("Welcome {display_name}"), bold(38.0, TEXT).tracking(-0.03)).opacity(w_a).offset(-swipe * 18.0, w_y))
+                .child(text(crate::i18n::tr(format!("Welcome {display_name}").into()), bold(38.0, TEXT).tracking(-0.03)).opacity(w_a).offset(-swipe * 18.0, w_y))
                 .child(profile_card)
                 .child(
                     text("swipe to continue", bold(16.0, Color::WHITE.with_alpha(pulse_hint)))

@@ -472,7 +472,7 @@ fn info_block<'a>(shell: &mut Shell, ui: &mut Ui, cw: f32, h: f32, controls_vis:
             let artists = s.artist_names();
             (s.title.clone(), if album.is_empty() { artists } else { format!("{album} - {artists}") })
         }
-        None => ("Nothing playing".to_string(), "Pick a song".to_string()),
+        None => (crate::i18n::tr_str("Nothing playing").to_string(), crate::i18n::tr_str("Pick a song").to_string()),
     };
     let pad_x = (cw * 0.11).clamp(36.0, 96.0);
     let title_size = (cw * 0.042).clamp(22.0, 34.0);

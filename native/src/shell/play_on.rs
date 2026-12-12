@@ -188,7 +188,7 @@ fn place_row<'a>(ui: &mut Ui, me: Id, glyph: &'static str, name: String, detail:
                 .min_w(0.0)
                 .gap(2.0)
                 .child(text(name, bold(13.5, TEXT.with_alpha(fade))))
-                .child(text(detail, font(11.5, MUTED))),
+                .child(text(crate::i18n::tr(detail.into()), font(11.5, MUTED))),
         )
         .child_if(picked, || icon("check", 14.0, TEXT))
 }

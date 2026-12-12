@@ -189,7 +189,7 @@ impl Tray for MochyTray {
         };
         items.push(
             StandardItem {
-                label: vis_label.into(),
+                label: crate::i18n::tr_str(vis_label).into(),
                 icon_name: vis_icon.into(),
                 activate: Box::new(move |this: &mut Self| {
                     if hide_action {
@@ -214,7 +214,7 @@ impl Tray for MochyTray {
             };
             items.push(
                 StandardItem {
-                    label: play_label.into(),
+                    label: crate::i18n::tr_str(play_label).into(),
                     icon_name: play_icon.into(),
                     enabled: self.snapshot.can_control && self.snapshot.has_track,
                     activate: Box::new(|this: &mut Self| this.send(TrayCommand::PlayPause)),
@@ -224,7 +224,7 @@ impl Tray for MochyTray {
             );
             items.push(
                 StandardItem {
-                    label: "Next".into(),
+                    label: crate::i18n::tr_str("Next").into(),
                     icon_name: "media-skip-forward-symbolic".into(),
                     enabled: self.snapshot.can_control && self.snapshot.can_next,
                     activate: Box::new(|this: &mut Self| this.send(TrayCommand::Next)),
@@ -234,7 +234,7 @@ impl Tray for MochyTray {
             );
             items.push(
                 StandardItem {
-                    label: "Previous".into(),
+                    label: crate::i18n::tr_str("Previous").into(),
                     icon_name: "media-skip-backward-symbolic".into(),
                     enabled: self.snapshot.can_control && self.snapshot.can_prev,
                     activate: Box::new(|this: &mut Self| this.send(TrayCommand::Previous)),
@@ -247,7 +247,7 @@ impl Tray for MochyTray {
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
-                label: "Quit".into(),
+                label: crate::i18n::tr_str("Quit").into(),
                 icon_name: "application-exit-symbolic".into(),
                 activate: Box::new(|this: &mut Self| this.send(TrayCommand::Quit)),
                 ..Default::default()
@@ -425,6 +425,7 @@ mod tests {
             wake,
             online,
         };
+        crate::i18n::set_choice("en");
         let label = |items: Vec<MenuItem<MochyTray>>| match items.into_iter().next() {
             Some(MenuItem::Standard(item)) => item.label,
             _ => panic!("expected first item to be standard menu item"),

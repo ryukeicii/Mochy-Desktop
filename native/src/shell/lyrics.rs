@@ -9,7 +9,7 @@ use super::lyrics_anim::{
 use super::LyricsState;
 use crate::gfx::{Align, Color, GlyphAt, GlyphLook, Layer, Rect, RuntimeShader};
 use crate::theme::{bold, font, TEXT_SECONDARY};
-use crate::ui::{col, damped_step, div, paint, sub, text, text_paint, Curve, El, Id, Painter, Ui};
+use crate::ui::{col, damped_step, div, paint, sub, text, text_raw, text_paint, Curve, El, Id, Painter, Ui};
 use mochy_core::lyrics::models::{LyricLine, LyricWord, Lyrics, Ruby};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -214,7 +214,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
         }
         let base = text(shown, words().align(side));
         match roman_text(line) {
-            Some(r) => col().w_full().child(base).child(text(r, font(r_size, Color::WHITE.with_alpha(0.56)).line_height(1.28).tracking(-0.01).align(side)).margin(5.0, 0.0, 0.0, 0.0)),
+            Some(r) => col().w_full().child(base).child(text_raw(r, font(r_size, Color::WHITE.with_alpha(0.56)).line_height(1.28).tracking(-0.01).align(side)).margin(5.0, 0.0, 0.0, 0.0)),
             None => base,
         }
     };
@@ -349,7 +349,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
                 }
                 sung_words(Cow::Borrowed(r), side, roman_style(), frame, scale, None, false, false, None).margin(5.0, 0.0, 0.0, 0.0).opacity(0.72 + 0.2 * wave_amp)
             } else {
-                text(r, font(r_size, Color::WHITE.with_alpha(0.6)).line_height(1.28).tracking(-0.01).align(side)).margin(5.0, 0.0, 0.0, 0.0)
+                text_raw(r, font(r_size, Color::WHITE.with_alpha(0.6)).line_height(1.28).tracking(-0.01).align(side)).margin(5.0, 0.0, 0.0, 0.0)
             }
         });
         // every line fills the column, so a long line wraps at its edge and a side alignment has room to work
@@ -405,7 +405,7 @@ fn right_to_left(lines: &[&LyricLine]) -> bool {
 }
 
 fn credit<'a>(provider: &'a str) -> El<'a> {
-    text(format!("Lyrics from {provider}"), font(12.0, TEXT_SECONDARY)).margin(10.0, 0.0, 0.0, 0.0)
+    text(crate::i18n::tr(format!("Lyrics from {provider}").into()), font(12.0, TEXT_SECONDARY)).margin(10.0, 0.0, 0.0, 0.0)
 }
 
 // a line's side comes from the lyrics like the phone's alignmentFor, first voice left, a duet's second voice right, everyone in the middle, and right to left songs swap sides

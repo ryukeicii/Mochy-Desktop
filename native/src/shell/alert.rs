@@ -109,8 +109,8 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .scale(0.92 + 0.08 * open)
         .offset(0.0, 14.0 * (1.0 - open))
         .child(badge.margin(0.0, 0.0, 10.0, 0.0))
-        .child(text(alert.title.clone(), bold(19.0, TEXT).tracking(-0.02)))
-        .child(text(alert.message.clone(), font(14.0, TEXT_SECONDARY).line_height(1.38)))
+        .child(text(crate::i18n::tr(alert.title.as_str().into()), bold(19.0, TEXT).tracking(-0.02)))
+        .child(text(crate::i18n::tr(alert.message.as_str().into()), font(14.0, TEXT_SECONDARY).line_height(1.38)))
         .child(buttons);
     let layer = row().w_full().h_full().center().child(card);
     ui.render(scene, text_system, layer, full);

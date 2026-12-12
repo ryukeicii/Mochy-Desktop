@@ -213,7 +213,7 @@ fn build_details<'a>(
     } else if let Some(words) = preview_text {
         preview_body = preview_body.child(text(words.to_string(), font(13.0, TEXT).line_height(1.38).lines(4)));
     } else {
-        preview_body = preview_body.child(text(format!("{} doesn't have anything about this song yet.", preview_src.label()), font(12.5, MUTED).line_height(1.38).lines(3)));
+        preview_body = preview_body.child(text(crate::i18n::tr(format!("{} doesn't have anything about this song yet.", preview_src.label()).into()), font(12.5, MUTED).line_height(1.38).lines(3)));
     }
     let preview_card = col()
         .id(p_id)
@@ -223,7 +223,7 @@ fn build_details<'a>(
         .radius(16.0)
         .bg(TILE.lerp(TILE_LIT, p_lit))
         .child(preview_body)
-        .child(text(format!("provided by {}", preview_src.label().to_lowercase()), font(11.0, MUTED).align(Align::Right)).w_full());
+        .child(text(crate::i18n::tr(format!("provided by {}", preview_src.label().to_lowercase()).into()), font(11.0, MUTED).align(Align::Right)).w_full());
 
     // artists and album grouped in one tile list like the rest of the player menu
     let mut nav_group = col().w_full().radius(16.0).bg(TILE).clip();
@@ -385,7 +385,7 @@ fn build_about<'a>(ui: &mut Ui, covers: &mut Covers<'_>, song: &SongItem, about:
     } else if let Some(words) = body_text {
         card_inner = card_inner.child(text(words.to_string(), font(13.0, TEXT).line_height(1.42)));
     } else {
-        card_inner = card_inner.child(text(format!("{} doesn't have anything about this song yet.", source.label()), font(12.5, MUTED).line_height(1.38)));
+        card_inner = card_inner.child(text(crate::i18n::tr(format!("{} doesn't have anything about this song yet.", source.label()).into()), font(12.5, MUTED).line_height(1.38)));
         if let Some(other) = about.first_other_with_text(source) {
             let sw = id("sd-about-switch");
             let sw_lit = hover(ui, sw);
@@ -398,13 +398,13 @@ fn build_about<'a>(ui: &mut Ui, covers: &mut Covers<'_>, song: &SongItem, about:
                     .radius(14.0)
                     .center()
                     .bg(Color::WHITE.with_alpha(0.18 + 0.1 * sw_lit))
-                    .child(text(format!("Read it on {}", other.label()), bold(11.5, TEXT))),
+                    .child(text(crate::i18n::tr(format!("Read it on {}", other.label()).into()), bold(11.5, TEXT))),
             );
         }
     }
     let credit_id = id("sd-about-credit");
     let credit_lit = if about.url_for(source).is_some() { hover(ui, credit_id) } else { 0.0 };
-    let credit = text(format!("provided by {}", source.label().to_lowercase()), font(11.5, MUTED.lerp(TEXT, credit_lit * 0.6)).align(Align::Right))
+    let credit = text(crate::i18n::tr(format!("provided by {}", source.label().to_lowercase()).into()), font(11.5, MUTED.lerp(TEXT, credit_lit * 0.6)).align(Align::Right))
         .id(credit_id)
         .w_full()
         .margin(6.0, 0.0, 0.0, 0.0);

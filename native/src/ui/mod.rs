@@ -15,7 +15,7 @@ pub use drag::Reorder;
 pub use icons::Icons;
 pub use input::Input;
 #[allow(unused_imports)]
-pub use layout::{col, div, icon, image, paint, row, text, text_paint, El, Painter};
+pub use layout::{col, div, icon, image, paint, row, text, text_paint, text_raw, El, IntoText, Painter};
 
 use crate::gfx::{Rect, Scene, TextSystem};
 use std::any::Any;

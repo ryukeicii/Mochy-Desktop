@@ -6,7 +6,7 @@
 use super::Covers;
 use crate::gfx::{Color, Fill, Rect};
 use crate::theme::{bold, SURFACE};
-use crate::ui::{col, div, icon, image, paint, text, El, Painter};
+use crate::ui::{col, div, icon, image, paint, text_raw, El, Painter};
 use mochy_core::library::PlaylistSummary;
 use mochy_core::youtube::models::{SongItem, YTItem};
 
@@ -335,7 +335,7 @@ fn backdrop<'a>(covers: &mut Covers<'_>, tile: El<'a>, colors: Palette, artwork:
 fn cover_title<'a>(title: &'a str, s: f32, at_top: bool, ink: Color) -> El<'a> {
     let inset = s * 0.09;
     let (top, bottom) = if at_top { (Some(inset), None) } else { (None, Some(inset)) };
-    col().absolute(top, None, bottom, Some(inset)).w(s * 0.78).child(text(title, bold(s * 0.108, ink).tracking(-0.045).line_height(1.18).lines(3)))
+    col().absolute(top, None, bottom, Some(inset)).w(s * 0.78).child(text_raw(title, bold(s * 0.108, ink).tracking(-0.045).line_height(1.18).lines(3)))
 }
 
 // a drawn cover's colours, all one hue, light to deep is the gradient, accent the bloom and dark the backdrop's base (CoverPalette)

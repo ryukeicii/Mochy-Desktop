@@ -7,7 +7,7 @@ use super::Covers;
 use crate::backend::SearchOutcome;
 use crate::gfx::{Color, Fill, Rect};
 use crate::theme::{bold, font, TEXT, TEXT_SECONDARY, TEXT_TERTIARY};
-use crate::ui::{col, div, icon, id, id_at, paint, row, sub, text, Curve, El, Painter, Ui};
+use crate::ui::{col, div, icon, id, id_at, paint, row, sub, text, text_raw, Curve, El, Painter, Ui};
 use crate::widgets::{bounce, hover, text_field, TextFieldOpts};
 use mochy_core::library::{LibrarySnapshot, PlaylistSummary};
 use mochy_core::local::LocalTrack;
@@ -414,7 +414,7 @@ impl SearchPage {
                             .align_center()
                             .bg(Color::WHITE.with_alpha(0.06 * lit))
                             .child(row().size(34.0, 34.0).radius(17.0).center().no_shrink().bg(Color::WHITE.with_alpha(0.1)).child(icon("search", 15.0, TEXT)))
-                            .child(text(q.as_str(), bold(15.0, TEXT).lines(1)).grow(1.0).min_w(0.0))
+                            .child(text_raw(q.as_str(), bold(15.0, TEXT).lines(1)).grow(1.0).min_w(0.0))
                             .child_if(lit > 0.01, || icon("arrowRight", 14.0, TEXT_SECONDARY).opacity(lit)),
                     );
                 }
@@ -462,7 +462,7 @@ impl SearchPage {
                 }
                 let alpha = mode_fade * arrive;
                 return list
-                    .child(text(message.clone(), font(14.0, TEXT_SECONDARY)).margin(8.0, 0.0, 0.0, 4.0))
+                    .child(text(crate::i18n::tr(message.clone().into()), font(14.0, TEXT_SECONDARY)).margin(8.0, 0.0, 0.0, 4.0))
                     .opacity(alpha)
                     .offset(0.0, 6.0 * (1.0 - alpha));
             }
@@ -612,7 +612,7 @@ impl SearchPage {
         let mut body = col().w_full().gap(18.0).child(back).child(text(cat.title.clone(), bold(48.0, TEXT).tracking(-0.05)));
         match &cat.items {
             None => body = body.child(text("Opening...", font(14.0, TEXT_SECONDARY))),
-            Some(Err(message)) => body = body.child(text(message.clone(), font(14.0, TEXT_SECONDARY))),
+            Some(Err(message)) => body = body.child(text(crate::i18n::tr(message.clone().into()), font(14.0, TEXT_SECONDARY))),
             Some(Ok(items)) => {
                 let usable = (frame.width - frame.content_x - frame.gutter - 8.0).max(200.0);
                 let per_row = ((usable + 18.0) / (190.0 + 18.0)).floor().max(2.0) as usize;
@@ -756,7 +756,7 @@ fn history_list<'a>(ui: &mut Ui, history: &'a [String], show_heading: bool) -> E
                 .align_center()
                 .bg(Color::WHITE.with_alpha(0.05 * lit))
                 .child(row().size(36.0, 36.0).radius(18.0).center().no_shrink().bg(Color::hex(0xd9d9d9)).child(icon("clock", 16.0, Color::hex(0x1a1a1a))))
-                .child(text(item.as_str(), bold(16.0, TEXT).lines(1)).grow(1.0).min_w(0.0))
+                .child(text_raw(item.as_str(), bold(16.0, TEXT).lines(1)).grow(1.0).min_w(0.0))
                 .child_if(lit > 0.01, || {
                     row()
                         .id(forget)

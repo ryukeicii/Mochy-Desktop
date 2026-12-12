@@ -14,7 +14,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     // what an empty pill says
     let (title, artist, title_color) = match &song {
         Some(s) => (s.title.clone(), s.artist_names(), TEXT),
-        None => ("Nothing playing".to_string(), "Pick a song".to_string(), TEXT_SECONDARY),
+        None => (crate::i18n::tr_str("Nothing playing").to_string(), crate::i18n::tr_str("Pick a song").to_string(), TEXT_SECONDARY),
     };
     let art = match cover {
         Some(c) => image(c).size(30.0, 30.0).radius(9.0),

@@ -76,9 +76,38 @@ pub fn col<'a>() -> El<'a> {
     div().flex_col()
 }
 
+// what text() takes: a &'static str is the app's own copy and reads in the app's language, owned or borrowed text (titles, lyrics, typing) shows as it is
+pub trait IntoText<'a> {
+    fn into_text(self) -> Cow<'a, str>;
+}
+
+impl<'a> IntoText<'a> for &'static str {
+    fn into_text(self) -> Cow<'a, str> {
+        Cow::Borrowed(crate::i18n::tr_str(self))
+    }
+}
+
+impl<'a> IntoText<'a> for String {
+    fn into_text(self) -> Cow<'a, str> {
+        Cow::Owned(self)
+    }
+}
+
+impl<'a> IntoText<'a> for &'a String {
+    fn into_text(self) -> Cow<'a, str> {
+        Cow::Borrowed(self)
+    }
+}
+
+impl<'a> IntoText<'a> for Cow<'a, str> {
+    fn into_text(self) -> Cow<'a, str> {
+        self
+    }
+}
+
 // wraps to its box like css text, and style.lines(1) keeps it on one line ending in an ellipsis instead
-pub fn text<'a>(s: impl Into<Cow<'a, str>>, style: TextStyle) -> El<'a> {
-    El { content: Content::Text(s.into(), style), ..div() }
+pub fn text<'a>(s: impl IntoText<'a>, style: TextStyle) -> El<'a> {
+    El { content: Content::Text(s.into_text(), style), ..div() }
 }
 
 pub fn icon<'a>(name: &'static str, size: f32, color: Color) -> El<'a> {
@@ -87,6 +116,11 @@ pub fn icon<'a>(name: &'static str, size: f32, color: Color) -> El<'a> {
 
 pub fn image<'a>(id: ImageId) -> El<'a> {
     El { content: Content::Image(id), ..div() }.no_shrink()
+}
+
+// content shown as it is, never looked up for a translation: titles, names, lyrics
+pub fn text_raw<'a>(s: impl Into<Cow<'a, str>>, style: TextStyle) -> El<'a> {
+    El { content: Content::Text(s.into(), style), ..div() }
 }
 
 // a box painted by hand, for the things flexbox can't describe (blur layers, shaders, glows)

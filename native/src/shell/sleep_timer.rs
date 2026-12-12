@@ -298,7 +298,7 @@ pub(super) fn build<'a>(shell: &mut Shell, ui: &mut Ui, show_back: bool) -> (Vec
         .align_center()
         .child(text(clock_str, bold(clock_size, TEXT).tracking(-0.02).align(Align::Center)).w_full())
         .child(progress_bar)
-        .child(text(status_label, font(11.5, TEXT_SECONDARY).align(Align::Center)).w_full())
+        .child(text(crate::i18n::tr(status_label.into()), font(11.5, TEXT_SECONDARY).align(Align::Center)).w_full())
         .child(controls);
 
     let mut quick_card = col().w_full().pad(10.0, 12.0, 10.0, 12.0).gap(6.0).radius(16.0).bg(TILE).child(text("Quick set", bold(11.5, TEXT_SECONDARY)));

@@ -5,7 +5,7 @@ use crate::backend::Collection;
 use crate::gfx::{Backdrop, Color, Edge, Fill, Layer, Mask, Rect, Scene};
 use crate::theme::{bold, font, ACCENT, SURFACE, TEXT};
 use crate::transport::play_glyph;
-use crate::ui::{col, div, icon, id, id_at, image, row, text, El, Reorder, Ui};
+use crate::ui::{col, div, icon, id, id_at, image, row, text, text_raw, El, Reorder, Ui};
 use crate::widgets::{bounce, hover};
 
 // the cover takes this much of the width, its last stretch fading and blurring into the page's colour
@@ -213,8 +213,8 @@ impl CollectionPage {
         let words = col()
             .absolute(None, None, Some(area.h * 0.08), Some(pad_x))
             .w(cw - pad_x * 1.5)
-            .child(text(title, bold(title_size, TEXT).tracking(-0.04).line_height(1.05).lines(2)))
-            .child_if(!subtitle.is_empty(), || text(subtitle, font(14.0, Color::WHITE.with_alpha(0.75)).lines(1)).margin(4.0, 0.0, 0.0, 0.0))
+            .child(text_raw(title, bold(title_size, TEXT).tracking(-0.04).line_height(1.05).lines(2)))
+            .child_if(!subtitle.is_empty(), || text_raw(subtitle, font(14.0, Color::WHITE.with_alpha(0.75)).lines(1)).margin(4.0, 0.0, 0.0, 0.0))
             .child(row().gap(9.0).align_center().margin(14.0, 0.0, 0.0, 0.0).child(play).child(shuffle));
 
         // the column titles scroll with the songs, so the list reads as one table
@@ -262,7 +262,7 @@ impl CollectionPage {
                 list.children((0..10).map(skeleton))
             }
             Some(Err(message)) => list
-                .child(text(message.as_str(), font(15.0, Color::WHITE.with_alpha(0.75))))
+                .child(text_raw(crate::i18n::tr(message.as_str().into()), font(15.0, Color::WHITE.with_alpha(0.75))))
                 .child(row().id(id("collection-retry")).self_start().h(34.0).px(18.0).radius(17.0).margin(10.0, 0.0, 0.0, 0.0).bg(ACCENT).child(text("Try again", bold(13.0, TEXT)))),
             Some(Ok(collection)) => {
                 let count = collection.songs.len();
@@ -300,7 +300,7 @@ impl CollectionPage {
                         .clip()
                         .child_opt(thumb.map(|t| image(t).size(THUMB, THUMB)))
                         .child_if(current, || div().absolute(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().bg(Color::BLACK.with_alpha(0.45)).child(icon("volume", 16.0, TEXT)));
-                    let name = text(song.title.as_str(), bold(14.0, TEXT).lines(1)).min_w(0.0);
+                    let name = text_raw(song.title.as_str(), bold(14.0, TEXT).lines(1)).min_w(0.0);
                     let more_button = row().id(more).w(MORE_W).h(28.0).no_shrink().radius(14.0).center().bg(Color::WHITE.with_alpha(0.1 * more_lit)).child(icon("more", 15.0, Color::WHITE.with_alpha(0.7 + 0.3 * lit)));
                     let mut line = row()
                         .id(me)
