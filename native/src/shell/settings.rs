@@ -5,7 +5,7 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    romanize_enabled, search_matches, set_eq_gains, set_pref, yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
+    romanize_enabled, search_matches, set_eq_gains, set_pref, yt_video_enabled, Category, EQ_FREQS, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
 use super::Shell;
@@ -520,72 +520,81 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
     if ui.clicked(id("alab-open-quality")) {
         shell.settings_ui.audio_lab_sub = Some("quality");
     }
+    if ui.clicked(id("alab-open-transition")) {
+        shell.settings_ui.audio_lab_sub = Some("transition");
+    }
 
     match shell.settings_ui.audio_lab_sub {
         Some("eq") => render_equalizer(shell, ui, dirty),
         Some("quality") => render_audio_quality(shell, ui, dirty),
+        Some("transition") => render_transition_page(shell, ui, dirty),
         _ => {
             let eq = build_eq_settings(&shell.settings);
             let eq_on = eq.enabled;
-            let eq_h = hover(ui, id("alab-open-eq"));
-            let q_h = hover(ui, id("alab-open-quality"));
             let quality_label = match shell.settings.audio_quality.as_str() {
                 "high" => "High",
                 "low" => "Low",
                 _ => "Auto",
             };
+            let t_mode = pref_str(&shell.settings, &["playback", "transition"], "gapless");
+            let t_secs = pref_f32(&shell.settings, &["playback", "crossfadeSecs"], 6.0).clamp(1.0, 12.0);
+            let t_cross = t_mode == "crossfade";
+            let t_label = if t_cross {
+                format!("Crossfade · {}s", t_secs.round() as i32)
+            } else {
+                "Gapless".to_string()
+            };
+            let t_overlap = if t_cross { 0.18 + 0.62 * (t_secs - 1.0) / 11.0 } else { 0.04 };
 
-            let mini_graph = paint(move |p: &mut Painter<'_>, r: Rect| draw_eq_curve(p, r, &eq, false))
-                .w(78.0)
-                .h(34.0)
-                .no_shrink();
+            let trans_preview = transition_picture::picture(ui, id("alab-trans-pic"), t_overlap, t_cross).w(78.0).h(34.0).no_shrink();
+            let eq_card = lab_hub_card(ui, id("alab-open-eq"), "volume", "Equalizer", if eq_on { "Active" } else { "Off" }, eq_on, Some(paint(move |p: &mut Painter<'_>, r: Rect| draw_eq_curve(p, r, &eq, false)).w(78.0).h(34.0).no_shrink()));
+            let q_card = lab_hub_card(ui, id("alab-open-quality"), "sparkles", "Audio Quality", quality_label, false, None);
+            let trans_card = lab_hub_card(ui, id("alab-open-transition"), "shuffle", "Transition", t_label, t_cross, Some(trans_preview));
 
-            let eq_card = row()
-                .id(id("alab-open-eq"))
-                .w_full()
-                .pad(16.0, 18.0, 16.0, 18.0)
-                .gap(14.0)
-                .radius(26.0)
-                .bg(Color::rgba(31.0 / 255.0 + 0.04 * eq_h, 31.0 / 255.0 + 0.04 * eq_h, 31.0 / 255.0 + 0.04 * eq_h, 1.0))
-                .child(light_badge("volume"))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(3.0)
-                        .child(
-                            row()
-                                .gap(7.0)
-                                .align_center()
-                                .child(text("Equalizer", bold(15.5, TEXT)))
-                                .child_if(eq_on, || div().size(7.0, 7.0).radius(3.5).bg(GREEN)),
-                        )
-                        .child(text(if eq_on { "Active" } else { "Off" }, font(12.5, TEXT_SECONDARY))),
-                )
-                .child(mini_graph)
-                .child(icon("chevron", 15.0, TEXT_SECONDARY));
-
-            let q_card = row()
-                .id(id("alab-open-quality"))
-                .w_full()
-                .pad(16.0, 18.0, 16.0, 18.0)
-                .gap(14.0)
-                .radius(26.0)
-                .bg(Color::rgba(31.0 / 255.0 + 0.04 * q_h, 31.0 / 255.0 + 0.04 * q_h, 31.0 / 255.0 + 0.04 * q_h, 1.0))
-                .child(light_badge("sparkles"))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(3.0)
-                        .child(text("Audio Quality", bold(15.5, TEXT)))
-                        .child(text(quality_label, font(12.5, TEXT_SECONDARY))),
-                )
-                .child(icon("chevron", 15.0, TEXT_SECONDARY));
-
-            col().w_full().gap(12.0).child(page_title("Audio Lab")).child(eq_card).child(q_card)
+            col().w_full().gap(12.0).child(page_title("Audio Lab")).child(eq_card).child(q_card).child(trans_card)
         }
     }
+}
+
+fn lab_hub_card<'a>(
+    ui: &mut Ui,
+    card_id: Id,
+    badge_icon: &'static str,
+    title: &'static str,
+    subtitle: impl Into<std::borrow::Cow<'a, str>>,
+    active_dot: bool,
+    preview: Option<El<'a>>,
+) -> El<'a> {
+    let h = hover(ui, card_id);
+    row()
+        .id(card_id)
+        .w_full()
+        .pad(16.0, 18.0, 16.0, 18.0)
+        .gap(14.0)
+        .radius(26.0)
+        .bg(Color::rgba(31.0 / 255.0 + 0.04 * h, 31.0 / 255.0 + 0.04 * h, 31.0 / 255.0 + 0.04 * h, 1.0))
+        .child(light_badge(badge_icon))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    row()
+                        .gap(7.0)
+                        .align_center()
+                        .child(text(title, bold(15.5, TEXT)))
+                        .child_if(active_dot, || div().size(7.0, 7.0).radius(3.5).bg(GREEN)),
+                )
+                .child(text(subtitle, font(12.5, TEXT_SECONDARY))),
+        )
+        .child_opt(preview)
+        .child(icon("chevron", 15.0, TEXT_SECONDARY))
+}
+
+fn render_transition_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let body = transition_section(shell, ui, dirty);
+    col().w_full().child(back_button(ui, id("alab-back"), "Audio Lab")).child(page_title("Transition")).child(body)
 }
 
 fn render_equalizer<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
@@ -696,34 +705,84 @@ fn render_equalizer<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
         .child(row().margin(12.0, 0.0, 0.0, 0.0).child(action_pill(ui, id("eq-reset"), "Reset to Flat", false, false)))
 }
 
+fn eq_freq_u(freq: f32) -> f32 {
+    ((freq / 20.0).ln() / (1000.0f32).ln()).clamp(0.0, 1.0)
+}
+
 fn draw_eq_curve(p: &mut Painter<'_>, r: Rect, eq: &crate::audio::eq::EqSettings, detailed: bool) {
-    // subtle 0 dB center line
     let mid_y = r.y + r.h * 0.5;
-    p.scene.fill(Rect::new(r.x, mid_y, r.w, 1.0), 0.0, Color::WHITE.with_alpha(if detailed { 0.12 } else { 0.10 }));
     if detailed {
         for frac in [0.25, 0.75] {
-            p.scene.fill(Rect::new(r.x, r.y + r.h * frac, r.w, 1.0), 0.0, Color::WHITE.with_alpha(0.05));
+            p.scene.fill(Rect::new(r.x, r.y + r.h * frac, r.w, 1.0), 0.0, Color::WHITE.with_alpha(0.045));
+        }
+        // log-spaced vertical gridlines aligning near the 6 EQ center frequencies
+        for freq in EQ_FREQS {
+            let gx = r.x + eq_freq_u(freq) * r.w;
+            p.scene.fill(Rect::new(gx, r.y, 1.0, r.h), 0.0, Color::WHITE.with_alpha(0.045));
         }
     }
-    let samples = if detailed { 140 } else { 44 };
+    p.scene.fill(Rect::new(r.x, mid_y, r.w, 1.0), 0.0, Color::WHITE.with_alpha(if detailed { 0.14 } else { 0.11 }));
+
+    let samples = if detailed { 220 } else { 64 };
     let color = if eq.enabled { Color::WHITE } else { Color::WHITE.with_alpha(0.38) };
-    let dot_r = if detailed { 1.6 } else { 1.15 };
-    let step_w = (r.w / (samples - 1) as f32) + 0.8;
-    for i in 0..samples {
-        let u = i as f32 / (samples - 1) as f32;
+    let flat_eq = crate::audio::eq::EqSettings { preamp_db: 0.0, ..eq.clone() };
+    let y_at_u = |u: f32| -> (f32, f32) {
         let freq = 20.0 * (1000.0f32).powf(u);
-        let db = if eq.enabled {
-            curve_db(&crate::audio::eq::EqSettings { preamp_db: 0.0, ..eq.clone() }, freq, 48_000.0).clamp(-13.0, 13.0)
-        } else {
-            0.0
-        };
+        let db = if eq.enabled { curve_db(&flat_eq, freq, 48_000.0).clamp(-13.0, 13.0) } else { 0.0 };
         let x = r.x + u * r.w;
-        let y = mid_y - (db / 14.0) * (r.h * 0.45);
-        if detailed && db.abs() > 0.2 {
-            let (top, h) = if y < mid_y { (y, mid_y - y) } else { (mid_y, y - mid_y) };
-            p.scene.fill(Rect::new(x - step_w * 0.5, top, step_w, h), 0.0, color.with_alpha(0.09));
+        let y = mid_y - (db / 14.0) * (r.h * 0.44);
+        (x, y)
+    };
+
+    let pts: Vec<(f32, f32)> = (0..samples).map(|i| y_at_u(i as f32 / (samples - 1) as f32)).collect();
+
+    // soft layered fill under boosted/cut curve regions
+    if detailed {
+        let col_w = (r.w / (samples - 1) as f32) + 0.6;
+        for &(x, y) in &pts {
+            let dist = (y - mid_y).abs();
+            if dist > 0.6 {
+                p.scene.fill(Rect::new(x - col_w * 0.5, y.min(mid_y), col_w, dist), 0.0, color.with_alpha(0.08));
+            }
         }
-        p.scene.fill(Rect::new(x - dot_r, y - dot_r, step_w.max(dot_r * 2.0), dot_r * 2.0), dot_r, color);
+    }
+
+    // continuous anti-aliased curve pass using feathered overlapping discs interpolated along steep slopes
+    let stroke_r = if detailed { 1.45 } else { 1.05 };
+    let feather = if detailed { 0.55 } else { 0.45 };
+    let draw_ribbon = |scene: &mut crate::gfx::Scene, radius: f32, blur: f32, col: Color| {
+        for pair in pts.windows(2) {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            let dist = ((x1 - x0).hypot(y1 - y0)).max(0.01);
+            let sub_steps = ((dist / 1.1).ceil() as usize).clamp(1, 8);
+            for s in 0..sub_steps {
+                let t = s as f32 / sub_steps as f32;
+                let cx = x0 + (x1 - x0) * t;
+                let cy = y0 + (y1 - y0) * t;
+                scene.soft(Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius, blur, col);
+            }
+        }
+        if let Some(&(lx, ly)) = pts.last() {
+            scene.soft(Rect::new(lx - radius, ly - radius, radius * 2.0, radius * 2.0), radius, blur, col);
+        }
+    };
+
+    if detailed && eq.enabled {
+        draw_ribbon(p.scene, stroke_r * 2.4, 3.2, Color::WHITE.with_alpha(0.11));
+    }
+    draw_ribbon(p.scene, stroke_r, feather, color);
+
+    // crisp frequency band handle dots along the curve in the editor view
+    if detailed {
+        for freq in EQ_FREQS {
+            let (nx, ny) = y_at_u(eq_freq_u(freq));
+            if eq.enabled {
+                p.scene.fill(Rect::new(nx - 5.5, ny - 5.5, 11.0, 11.0), 5.5, Color::WHITE.with_alpha(0.16));
+                p.scene.fill(Rect::new(nx - 3.2, ny - 3.2, 6.4, 6.4), 3.2, Color::WHITE);
+            } else {
+                p.scene.fill(Rect::new(nx - 2.4, ny - 2.4, 4.8, 4.8), 2.4, Color::WHITE.with_alpha(0.32));
+            }
+        }
     }
 }
 
