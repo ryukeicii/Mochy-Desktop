@@ -40,6 +40,7 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Mochy"
 chmod +x "$APP_DIR/Contents/MacOS/Mochy"
 cp "$ICON_SRC" "$APP_DIR/Contents/Resources/icon.icns"
+cp "$REPO_ROOT/native/assets/Mochy.sdef" "$APP_DIR/Contents/Resources/Mochy.sdef"
 
 cat > "$APP_DIR/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,6 +57,10 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <string>Mochy</string>
   <key>CFBundleIconFile</key>
   <string>icon</string>
+  <key>NSAppleScriptEnabled</key>
+  <true/>
+  <key>OSAScriptingDefinition</key>
+  <string>Mochy.sdef</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key>

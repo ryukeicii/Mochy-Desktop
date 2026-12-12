@@ -71,7 +71,7 @@ ksni = "0.3"
 # finder style unified toolbar inset for the macos traffic lights, already pulled in by winit
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSToolbar", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSProcessInfo", "NSObject", "NSNotification", "NSOperation", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSProcessInfo", "NSObject", "NSNotification", "NSOperation", "block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSDistributedNotificationCenter", "NSDictionary", "objc2-core-services"] }
 # hears the window go in and out of fullscreen, already pulled in by rfd and wgpu
 block2 = "0.6"
 

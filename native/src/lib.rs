@@ -7,7 +7,7 @@ mod gfx;
 #[cfg(target_os = "linux")]
 mod gnome_panel;
 mod images;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod mpris;
 mod pages;
 mod shell;
@@ -671,10 +671,11 @@ impl Running {
         let text = gfx::TextSystem::new_fast(wake.clone());
         let mut renderer = gfx::Renderer::new(&gpu, &text);
         let shell = shell::Shell::new(&gpu, &mut renderer, wake)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let shell = {
             let mut shell = shell;
             shell.start_mpris();
+            #[cfg(target_os = "linux")]
             shell.start_tray();
             shell
         };
