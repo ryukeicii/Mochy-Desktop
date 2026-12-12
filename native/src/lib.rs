@@ -11,6 +11,8 @@ mod images;
 mod mpris;
 mod pages;
 mod shell;
+#[cfg(target_os = "windows")]
+mod smtc;
 mod system;
 mod theme;
 mod transport;
@@ -77,6 +79,10 @@ const DRAG_STRIP: f32 = 76.0;
 
 // the keyboard's play, pause, stop and skip keys, as the shell's shortcut names
 fn media_shortcut(key: &Key) -> Option<&'static str> {
+    // windows hands the media keys to the system media controls, so handling them here too would fire twice
+    if cfg!(target_os = "windows") {
+        return None;
+    }
     match key {
         Key::Named(NamedKey::MediaPlayPause) => Some("media_play_pause"),
         Key::Named(NamedKey::MediaPlay) => Some("media_play"),
@@ -678,6 +684,12 @@ impl Running {
             shell.start_tray();
             shell
         };
+        #[cfg(target_os = "windows")]
+        let shell = {
+            let mut shell = shell;
+            shell.start_smtc(window_hwnd(&window));
+            shell
+        };
         Ok(Self {
             window: Some(window),
             surface: Some(surface),
@@ -1203,6 +1215,16 @@ fn os_trim_memory() {
     }
     unsafe {
         let _ = malloc_trim(0);
+    }
+}
+
+// the raw window handle windows' media controls hang off this window
+#[cfg(target_os = "windows")]
+fn window_hwnd(window: &Window) -> Option<*mut std::ffi::c_void> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
     }
 }
 
