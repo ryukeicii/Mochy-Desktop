@@ -85,6 +85,7 @@ pub(crate) struct OnboardingUi {
     // phone sync tracking
     sync_started_at: Option<f32>,
     sync_finished: bool,
+    syncing_id: Option<String>,
     known_devices: usize,
     // welcome swipe gesture state
     swipe_drag_x: Option<f32>,
@@ -115,6 +116,7 @@ impl Default for OnboardingUi {
             avatar_rx: None,
             sync_started_at: None,
             sync_finished: false,
+            syncing_id: None,
             known_devices: 0,
             swipe_drag_x: None,
             swipe_progress: 0.0,
@@ -212,16 +214,19 @@ impl OnboardingUi {
 
     pub(crate) fn on_paired(&mut self, dev_id: String, backend: &crate::backend::Backend) {
         if self.open && self.phone_modal == PhoneModal::Connect {
+            self.syncing_id = Some(dev_id.clone());
             self.phone_modal = PhoneModal::Syncing;
             self.modal_at = None;
             self.sync_started_at = None;
             self.sync_finished = false;
+            // the code has done its job, so the computer stops waiting on the wi-fi for another one
+            backend.link_close_pairing();
             backend.link_sync(dev_id);
         }
     }
 
-    pub(crate) fn on_synced(&mut self) {
-        if self.open && self.phone_modal == PhoneModal::Syncing {
+    pub(crate) fn on_synced(&mut self, dev_id: &str) {
+        if self.open && self.phone_modal == PhoneModal::Syncing && self.syncing_id.as_deref().map_or(true, |id| id == dev_id) {
             self.sync_finished = true;
         }
     }

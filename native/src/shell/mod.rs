@@ -813,6 +813,7 @@ impl Shell {
                 LinkReply::Command(cmd) => remote::handle_command(self, cmd),
                 LinkReply::Toast(msg) | LinkReply::RemoteError(msg) => self.toast(msg),
                 LinkReply::PairResult(Ok(dev)) => {
+                    self.onboarding.on_paired(dev.id.clone(), &self.backend);
                     self.settings_ui.devices.on_paired(dev.name.clone());
                     self.toast(format!("Paired with {}.", dev.name));
                 }
@@ -823,8 +824,20 @@ impl Shell {
                     self.settings_ui.devices.pair_note = Some((err, true));
                 }
                 LinkReply::PairingResult(Ok(_)) => {}
-                LinkReply::SyncResult { result: Ok(msg), .. } => self.toast(msg),
-                LinkReply::SyncResult { result: Err(err), .. } => self.toast(err),
+                LinkReply::Paired { id, name } => {
+                    // the phone typed the code: leave the code screens, the same as when this computer started it
+                    self.onboarding.on_paired(id, &self.backend);
+                    if self.settings_ui.devices.is_pairing() {
+                        self.backend.link_close_pairing();
+                        self.settings_ui.devices.on_paired(if name.is_empty() { "your device".into() } else { name });
+                    }
+                }
+                LinkReply::SyncResult { id, result } => {
+                    self.onboarding.on_synced(&id);
+                    match result {
+                        Ok(msg) | Err(msg) => self.toast(msg),
+                    }
+                }
             }
         }
     }

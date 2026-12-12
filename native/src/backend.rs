@@ -237,6 +237,8 @@ pub enum LinkReply {
     PairingResult(Result<PairingView, String>),
     SyncResult { id: String, result: Result<String, String> },
     RemoteError(String),
+    // a device finished pairing with this computer, whichever side started it
+    Paired { id: String, name: String },
 }
 
 enum Request {
@@ -364,8 +366,16 @@ impl Backend {
                     let lib_for_ev = library.clone();
                     link.start(env!("CARGO_PKG_VERSION"), move |event, payload| {
                         match event {
-                            "link://changed" | "link://remote" | "link://paired" | "link://controller" => {
+                            "link://changed" | "link://remote" | "link://controller" => {
                                 let _ = ev_req.send(Request::LinkState);
+                            }
+                            "link://paired" => {
+                                let _ = ev_req.send(Request::LinkState);
+                                let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                                let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                                if !id.is_empty() && ev_link.send(LinkReply::Paired { id, name }).is_ok() {
+                                    ev_wake();
+                                }
                             }
                             "link://command" => {
                                 if ev_link.send(LinkReply::Command(payload)).is_ok() {
