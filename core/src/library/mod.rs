@@ -332,6 +332,9 @@ struct StoreData {
     journal_seq: u64,
     #[serde(default)]
     mirrored: Vec<MirroredPlaylist>,
+    // ids of mirrored playlists the listener put in their own playlists, kept apart since every sync replaces the mirrors
+    #[serde(default)]
+    shown_mirrored: Vec<String>,
     #[serde(default)]
     skips: Vec<Skip>,
     // per-song lyrics timing offsets in milliseconds, positive advances lyrics earlier
@@ -361,6 +364,9 @@ pub struct PlaylistSummary {
     pub device_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    // a device's playlist the listener chose to see among their own playlists and in the sidebar
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_my_playlists: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -891,7 +897,23 @@ impl Library {
             }
         }
         store.mirrored.retain(|p| p.device_id != device_id);
+        let prefix = format!("link:{device_id}:");
+        store.shown_mirrored.retain(|id| !id.starts_with(&prefix));
         self.save(&store).await;
+    }
+
+    // puts a device's playlist among the listener's own playlists, or takes it back out; true when it's now shown
+    pub async fn toggle_in_my_playlists(&self, id: &str) -> bool {
+        let mut store = self.data.write().await;
+        let shown = if let Some(at) = store.shown_mirrored.iter().position(|s| s == id) {
+            store.shown_mirrored.remove(at);
+            false
+        } else {
+            store.shown_mirrored.push(id.to_string());
+            true
+        };
+        self.save(&store).await;
+        shown
     }
 
     // the id is picked before the playlist exists, so a generated cover previewed while it's being made looks the same once it's saved
@@ -1128,6 +1150,7 @@ impl Library {
                     description: p.description.clone(),
                     device_name: None,
                     device_id: None,
+                    in_my_playlists: false,
                 }
             })
             .collect();
@@ -1152,6 +1175,7 @@ impl Library {
                 description: p.description.clone(),
                 device_name: Some(p.device_name.clone()),
                 device_id: Some(p.device_id.clone()),
+                in_my_playlists: store.shown_mirrored.contains(&p.id),
             })
             .collect();
 
@@ -1415,6 +1439,46 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mochy-lib-test-{tag}-{}", Uuid::new_v4()));
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[tokio::test]
+    async fn a_device_playlist_stays_in_my_playlists_across_syncs() {
+        let dir = temp_dir("shown-mirrored");
+        let path = dir.join("Library.json");
+        let lib = Library::open(path.clone());
+        let song = SongItem {
+            id: "s1".into(),
+            title: "Song".into(),
+            artists: vec![],
+            album: None,
+            duration: Some(180),
+            thumbnail: String::new(),
+            explicit: false,
+            music_video_type: None,
+            source: None,
+        };
+        let remote = || RemoteLibrary {
+            songs: HashMap::from([("s1".to_string(), song.clone())]),
+            playlists: vec![RemotePlaylist { id: "gym".into(), name: "Gym".into(), song_ids: vec!["s1".into()], cover: None, description: None, cover_bytes: None }],
+            ..RemoteLibrary::default()
+        };
+        lib.apply_remote("phone", "Pixel", remote(), 0).await;
+        let id = "link:phone:gym";
+        assert!(!lib.snapshot().await.device_playlists[0].in_my_playlists);
+
+        assert!(lib.toggle_in_my_playlists(id).await);
+        lib.apply_remote("phone", "Pixel", remote(), 1).await;
+        assert!(lib.snapshot().await.device_playlists[0].in_my_playlists, "a sync replaces the mirrors but keeps the choice");
+        assert!(Library::open(path.clone()).snapshot().await.device_playlists[0].in_my_playlists, "the choice is saved");
+
+        assert!(!lib.toggle_in_my_playlists(id).await);
+        assert!(!lib.snapshot().await.device_playlists[0].in_my_playlists);
+
+        lib.toggle_in_my_playlists(id).await;
+        lib.forget_device("phone").await;
+        lib.apply_remote("phone", "Pixel", remote(), 2).await;
+        assert!(!lib.snapshot().await.device_playlists[0].in_my_playlists, "unpairing clears the device's choices");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

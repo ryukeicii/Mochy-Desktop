@@ -203,6 +203,8 @@ pub enum PlaylistEdit {
     Edit { id: String, name: String, description: Option<String>, cover: Option<CoverPick> },
     Delete(String),
     TogglePin(String),
+    // a device's playlist shown among your own playlists and in the sidebar, or taken back out
+    ToggleInMine(String),
 }
 
 // a playlist cover chosen in its sheet, one of the drawn styles by its key, or a picture on disk still to be cropped
@@ -646,6 +648,11 @@ impl Backend {
                                             library.toggle_pin(&id).await;
                                             None
                                         }
+                                        PlaylistEdit::ToggleInMine(id) => Some(if library.toggle_in_my_playlists(&id).await {
+                                            "Added to your playlists.".to_string()
+                                        } else {
+                                            "Removed from your playlists. It stays in From devices.".to_string()
+                                        }),
                                     };
                                     if lib_outgoing.send(LibraryReply::Snapshot(library.snapshot().await)).is_ok() {
                                         wake();

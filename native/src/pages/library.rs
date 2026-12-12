@@ -202,6 +202,11 @@ impl LibraryPage {
                 for (i, p) in snap.playlists.iter().enumerate() {
                     tiles = tiles.child(this.tile(ui, covers, p, i, &mut action));
                 }
+                // a device's playlists the listener chose to keep among their own, still read-only and labelled with the device
+                for (i, p) in snap.device_playlists.iter().enumerate().filter(|(_, p)| p.in_my_playlists) {
+                    let choice = this.device_choices.get(i).and_then(Option::as_ref);
+                    tiles = tiles.child(device_tile(ui, covers, p, choice, i, &mut action));
+                }
                 page = page.child(tiles);
             }
             2 => {
@@ -304,7 +309,7 @@ fn stats_card<'a>(covers: &mut Covers<'_>, snap: &'a LibrarySnapshot, width: f32
 fn category_cards<'a>(ui: &mut Ui, covers: &mut Covers<'_>, snap: &'a LibrarySnapshot, action: &mut LibraryAction) -> El<'a> {
     let cards: [(&'static str, String, Vec<&'a str>, usize); 4] = [
         ("Liked songs", song_count(snap.liked_songs.len()), snap.liked_songs.iter().take(2).map(|s| s.thumbnail.as_str()).collect(), 2),
-        ("Playlists", format!("{} made here", snap.playlists.len()), snap.playlists.iter().filter_map(|p| p.covers.first().map(String::as_str)).take(2).collect(), 1),
+        ("Playlists", format!("{} playlists", snap.playlists.len() + snap.device_playlists.iter().filter(|p| p.in_my_playlists).count()), snap.playlists.iter().filter_map(|p| p.covers.first().map(String::as_str)).take(2).collect(), 1),
         ("Played lately", song_count(snap.recent_songs.len()), snap.recent_songs.iter().take(2).map(|s| s.thumbnail.as_str()).collect(), 3),
         ("From devices", format!("{} playlists", snap.device_playlists.len()), snap.device_playlists.iter().filter_map(|p| p.covers.first().map(String::as_str)).take(2).collect(), 4),
     ];
@@ -440,7 +445,7 @@ fn liked_tile<'a>(ui: &mut Ui, covers: &mut Covers<'_>, snap: &'a LibrarySnapsho
 }
 
 // a playlist of yours as an item, which is all its sheet needs to know
-fn playlist_item(id: &str, name: &str) -> YTItem {
+pub(crate) fn playlist_item(id: &str, name: &str) -> YTItem {
     YTItem::Playlist(PlaylistItem { id: id.to_string(), title: name.to_string(), author: None, song_count_text: None, thumbnail: None })
 }
 
@@ -742,7 +747,7 @@ fn song_count(count: usize) -> String {
 }
 
 fn library_summary(snap: &LibrarySnapshot) -> String {
-    let playlists = match snap.playlists.len() {
+    let playlists = match snap.playlists.len() + snap.device_playlists.iter().filter(|p| p.in_my_playlists).count() {
         0 => None,
         1 => Some("1 playlist".to_string()),
         n => Some(format!("{n} playlists")),

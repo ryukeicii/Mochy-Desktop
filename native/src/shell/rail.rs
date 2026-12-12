@@ -1,9 +1,11 @@
 // the corner nav (logo and rail toggle, which never move) and the glass rail that slides out under them
 
 use super::{Metrics, Shell, Tab};
+use crate::backend::CollectionId;
+use crate::pages::Opened;
 use crate::gfx::{Color, Rect, Scene, TextSystem};
-use crate::theme::{GLASS_BLUR, GLASS_SATURATION, RAIL_W, RAIL_X, SURFACE, TEXT_SECONDARY};
-use crate::ui::{col, div, icon, id, row, El, Id, Ui};
+use crate::theme::{bold, GLASS_BLUR, GLASS_SATURATION, RAIL_W, RAIL_X, SURFACE, TEXT_SECONDARY};
+use crate::ui::{col, div, icon, id, id_at, image, row, text, El, Id, Ui};
 use crate::widgets::{bounce, hover};
 
 // the rail's own glass is a little more see-through than the pill's
@@ -50,8 +52,8 @@ pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text: &
         .child(nav_row(ui, id("nav-local"), if shell.tab == Tab::Local { "folderFilled" } else { "folder" }, shell.tab == Tab::Local))
         .child(nav_row(ui, id("nav-search"), if shell.tab == Tab::Search { "searchFilled" } else { "search" }, shell.tab == Tab::Search));
 
-    // your playlists join liked here once the native app reads your library
-    let playlists = col()
+    // liked, then your playlists and the device playlists you put among them, then a new one
+    let mut playlists = col()
         .scroll_y(id("rail-scroll"))
         .grow(1.0)
         .min_h(0.0)
@@ -59,8 +61,27 @@ pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text: &
         .align_center()
         .gap(8.0)
         .pad(2.0, 0.0, 2.0, 0.0)
-        .child(liked_button(ui))
-        .child(new_button(ui));
+        .child(liked_button(ui));
+    let showing = shell.route.as_ref().and_then(|r| match &r.opened.id {
+        CollectionId::Playlist(id) => Some(id.clone()),
+        _ => None,
+    });
+    let mut to_open = None;
+    for (i, entry) in rail_playlists(shell).into_iter().enumerate() {
+        let me = id_at("rail-playlist", i);
+        if ui.clicked(me) {
+            to_open = Some(Opened { id: CollectionId::Playlist(entry.id.clone()), title: entry.name.clone(), cover: entry.art.clone() });
+        }
+        if ui.context_clicked(me) {
+            super::sheet::open_item(shell, crate::pages::library::playlist_item(&entry.id, &entry.name), me, None);
+        }
+        let art = entry.art.as_deref().and_then(|u| shell.covers(scene.scale()).get(u, 32.0, 32.0));
+        playlists = playlists.child(playlist_button(ui, me, &entry, art, showing.as_deref() == Some(entry.id.as_str())));
+    }
+    let playlists = playlists.child(new_button(ui));
+    if let Some(opened) = to_open {
+        shell.open(opened, None);
+    }
 
     let gear = id("rail-settings");
     let gear_glow = hover(ui, gear);
@@ -128,6 +149,39 @@ fn nav_row<'a>(ui: &mut Ui, me: Id, name: &'static str, selected: bool) -> El<'a
 
 fn divider<'a>() -> El<'a> {
     div().size(24.0, 1.0).no_shrink().margin(11.0, 0.0, 11.0, 0.0).bg(Color::WHITE.with_alpha(0.1))
+}
+
+// one playlist in the rail, its cover or a picked picture, else its first letter
+struct RailPlaylist {
+    id: String,
+    name: String,
+    art: Option<String>,
+}
+
+fn rail_playlists(shell: &Shell) -> Vec<RailPlaylist> {
+    let Some(snap) = shell.library.snapshot() else { return Vec::new() };
+    let mine = snap.playlists.iter();
+    let kept = snap.device_playlists.iter().filter(|p| p.in_my_playlists);
+    mine.chain(kept)
+        .map(|p| {
+            // a picked picture is a path on disk; a drawn style key has no picture, so the songs' covers stand in
+            let picked = p.cover.as_deref().filter(|c| std::path::Path::new(c).is_absolute()).map(str::to_string);
+            RailPlaylist { id: p.id.clone(), name: p.name.clone(), art: picked.or_else(|| p.covers.first().cloned()) }
+        })
+        .collect()
+}
+
+fn playlist_button<'a>(ui: &mut Ui, me: Id, p: &RailPlaylist, art: Option<crate::gfx::ImageId>, open: bool) -> El<'a> {
+    let s = bounce(ui, me, 1.06, 0.92);
+    let ring = if open { 0.85 } else { hover(ui, me) * 0.22 };
+    let face = match art {
+        Some(img) => image(img).size(32.0, 32.0).radius(9.0),
+        None => {
+            let letter: String = p.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+            row().size(32.0, 32.0).radius(9.0).center().bg(SURFACE).child(text(letter, bold(13.0, Color::WHITE.with_alpha(0.82))))
+        }
+    };
+    row().id(me).size(32.0, 32.0).radius(9.0).no_shrink().stroke(1.5, Color::WHITE.with_alpha(ring)).scale(s).child(face)
 }
 
 fn liked_button<'a>(ui: &mut Ui) -> El<'a> {

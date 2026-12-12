@@ -1190,6 +1190,7 @@ mod tests {
                 description: Some("synthwave and pop".into()),
                 device_name: None,
                 device_id: None,
+                in_my_playlists: false,
             }],
             on_repeat: None,
             forgotten_favorites: vec![],
