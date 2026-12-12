@@ -29,7 +29,7 @@
 </p>
 </div>
 
-
+# Desktop version development is paused until version 11 of the main app is released
 > [!WARNING]
 > Mochy Desktop is still in alpha, expect some bugs! Reporting them helps a lot.
 
