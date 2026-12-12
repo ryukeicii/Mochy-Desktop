@@ -1,7 +1,7 @@
 // the home page, a full bleed hero carousel and then youtube music's own home shelves over the ambient wash
 
 use super::artwork::CoverStyle;
-use super::hero::{Hero, HeroAction};
+use super::hero::{Hero, HeroAction, Personal};
 use super::sections::{self, Look, Own, Row};
 use super::shelves::{self, Frame};
 use super::Covers;
@@ -44,6 +44,8 @@ pub struct Home {
 struct Recommended {
     by_kind: HashMap<RowKind, Vec<FeedSection>>,
     categories: Vec<FeedSection>,
+    // every row for the carousel, new releases from your artists first, then what grew from your songs, your genres and your artists
+    picks: Vec<FeedSection>,
     live_shows: Vec<SongItem>,
     music_videos: Vec<SongItem>,
 }
@@ -70,6 +72,8 @@ impl Home {
         r.by_kind.insert(kind, rows);
         let of = |kind| r.by_kind.get(&kind).map_or(&[][..], Vec::as_slice);
         r.categories = sections::categories(of(RowKind::BecauseYouLike), of(RowKind::MoreLike), of(RowKind::YourGenre), of(RowKind::NewFromArtists), of(RowKind::NewGenre));
+        let order = [RowKind::NewFromArtists, RowKind::BecauseYouLike, RowKind::YourGenre, RowKind::MoreLike, RowKind::NewGenre];
+        r.picks = order.iter().flat_map(|&k| of(k).iter().cloned()).collect();
         self.rebuild_rows();
     }
 
@@ -129,7 +133,11 @@ impl Home {
             Feed::Ready(p) => Some(p),
             _ => None,
         };
-        self.hero.sync(page, current, time);
+        let personal = match &self.library {
+            Some(lib) => Personal { recent: lib.recent_songs.first().or(lib.on_repeat.as_ref()), gacha: &lib.gacha_pool, picks: &self.recommended.picks },
+            None => Personal { picks: &self.recommended.picks, ..Personal::default() },
+        };
+        self.hero.sync(page, current, personal, time);
         let scroll_y = ui.scroll_offset(id("home"));
         let scroll_p = (scroll_y / Hero::height(viewport_h).max(1.0)).clamp(0.0, 1.0);
         self.hero.update(ui, current, playing, scroll_p, time)

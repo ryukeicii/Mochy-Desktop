@@ -6,7 +6,7 @@ use crate::gfx::{Backdrop, Color, Fill, ImageId, Layer, Mask, Rect, Scene};
 use crate::theme::{bold, SURFACE, TEXT};
 use crate::ui::{col, div, icon, id, id_at, image, paint, row, text, Curve, El, Painter, Ui};
 use crate::widgets::{bounce, hover};
-use mochy_core::youtube::models::{HomePage, SongItem, YTItem};
+use mochy_core::youtube::models::{FeedSection, HomePage, SongItem, YTItem};
 use std::collections::HashSet;
 
 // slide timing and feather width
@@ -262,16 +262,17 @@ impl Hero {
         (viewport_h * 0.76).clamp(490.0, 760.0)
     }
 
-    // rebuilds the carousel cards whenever the home feed or currently playing song changes
-    pub fn sync(&mut self, page: Option<&HomePage>, current: Option<&SongItem>, now: f32) {
-        let sig = signature(page, current);
+    // rebuilds the carousel cards whenever the home feed, your listening or the currently playing song changes
+    pub fn sync(&mut self, page: Option<&HomePage>, current: Option<&SongItem>, personal: Personal<'_>, now: f32) {
+        let sig = signature(page, current, personal);
         if sig == self.built_signature && !self.cards.is_empty() {
             return;
         }
         self.built_signature = sig;
-        self.pool = extract_pool(page);
+        // the gacha spins your own recent and liked songs once there are enough, youtube's home only before that
+        self.pool = if personal.gacha.len() >= 4 { personal.gacha.to_vec() } else { extract_pool(page) };
         self.gacha.ensure_candidates(&self.pool);
-        self.cards = build_cards(&self.greeting, page, current, &self.pool);
+        self.cards = build_cards(&self.greeting, page, current, personal, &self.pool);
         if let Some(id) = &self.shown_id {
             if let Some(pos) = self.cards.iter().position(|c| &c.id == id) {
                 self.index = pos;
@@ -1091,12 +1092,34 @@ fn item_card_title(item: &YTItem) -> String {
     }
 }
 
-fn build_cards(greeting: &str, page: Option<&HomePage>, current: Option<&SongItem>, pool: &[SongItem]) -> Vec<HeroCard> {
+// what home knows about your own listening, so the carousel is about you first and youtube's home only fills in
+#[derive(Clone, Copy, Default)]
+pub struct Personal<'a> {
+    // the song you played last, for continue when nothing is playing
+    pub recent: Option<&'a SongItem>,
+    // your recent and liked songs for the gacha
+    pub gacha: &'a [SongItem],
+    // the recommendation rows grown from what you play, new releases from your artists first
+    pub picks: &'a [FeedSection],
+}
+
+// the most personal rows go first and get at most this many cards, so youtube's home still has a say
+const PERSONAL_CARDS: usize = 4;
+
+fn first_artist(item: &YTItem) -> Option<String> {
+    match item {
+        YTItem::Song(s) => s.artists.first().map(|a| a.name.to_lowercase()),
+        _ => None,
+    }
+}
+
+fn build_cards(greeting: &str, page: Option<&HomePage>, current: Option<&SongItem>, personal: Personal<'_>, pool: &[SongItem]) -> Vec<HeroCard> {
     let mut cards = Vec::new();
     let mut shown = HashSet::new();
+    let mut artists = HashSet::new();
 
-    // card 0, a greeting with continue or now playing, falling back to the first cover item in the feed
-    let first_song = current.cloned().or_else(|| pool.first().cloned());
+    // card 0, a greeting with now playing or the last song you played, falling back to the first cover item in the feed
+    let first_song = current.or(personal.recent).cloned().or_else(|| pool.first().cloned());
     if let Some(song) = first_song {
         shown.insert(format!("song-{}", song.id));
         cards.push(HeroCard {
@@ -1156,9 +1179,50 @@ fn build_cards(greeting: &str, page: Option<&HomePage>, current: Option<&SongIte
         });
     }
 
+    // cards from your own recommendation rows, one per row and per artist, before anything from youtube's home
+    let mut personal_cards = 0;
+    for sec in personal.picks {
+        if personal_cards >= PERSONAL_CARDS {
+            break;
+        }
+        let fresh = |i: &&YTItem| !shown.contains(&i.id()) && first_artist(i).is_none_or(|a| !artists.contains(&a));
+        let pick = sec
+            .items
+            .iter()
+            .filter(fresh)
+            .find(|i| matches!(i, YTItem::Song(s) if !s.thumbnail.is_empty()))
+            .or_else(|| sec.items.iter().filter(fresh).find(|i| i.thumbnail().is_some_and(|t| !t.is_empty())));
+        let Some(item) = pick else { continue };
+        shown.insert(item.id());
+        if let Some(a) = first_artist(item) {
+            artists.insert(a);
+        }
+        personal_cards += 1;
+        // a labelled row reads "because you like" over the song it grew from, the new releases row is its own title
+        let (reason, subject) = match sec.label.as_deref().filter(|l| !l.is_empty()) {
+            Some(label) => (sentence_case(label), Some(sec.title.clone())),
+            None => (sec.title.clone(), None),
+        };
+        cards.push(HeroCard {
+            id: item.id(),
+            kind: CardKind::Regular,
+            title: item_card_title(item),
+            reason,
+            subject,
+            label_cover: sec.thumbnail.clone(),
+            round_label_cover: sec.thumbnail.is_some(),
+            thumbnail: item.thumbnail().map(str::to_string),
+            song: item.song().cloned(),
+            open: super::opens(item),
+        });
+    }
+
     // spotlight cards from feed sections with labels and thumbnails, songs first and any cover item as a fallback
-    if let Some(page) = page {
+    if let Some(page) = page.filter(|_| cards.len() < 6) {
         for sec in page.sections.iter().filter(|s| s.label.as_deref().is_some_and(|l| !l.is_empty()) && s.thumbnail.is_some()).take(4) {
+            if cards.len() >= 6 {
+                break;
+            }
             let pick = sec
                 .items
                 .iter()
@@ -1212,10 +1276,17 @@ fn build_cards(greeting: &str, page: Option<&HomePage>, current: Option<&SongIte
     cards
 }
 
-fn signature(page: Option<&HomePage>, current: Option<&SongItem>) -> u64 {
+fn signature(page: Option<&HomePage>, current: Option<&SongItem>, personal: Personal<'_>) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
+    personal.recent.map(|s| &s.id).hash(&mut h);
+    personal.gacha.len().hash(&mut h);
+    personal.gacha.first().map(|s| &s.id).hash(&mut h);
+    for s in personal.picks {
+        s.title.hash(&mut h);
+        s.items.len().hash(&mut h);
+    }
     if let Some(p) = page {
         p.sections.len().hash(&mut h);
         for s in p.sections.iter().take(6) {
@@ -1266,7 +1337,7 @@ mod tests {
             continuation: None,
         };
         let pool = extract_pool(Some(&page));
-        let cards = build_cards("Hello, Roo", Some(&page), None, &pool);
+        let cards = build_cards("Hello, Roo", Some(&page), None, Personal::default(), &pool);
         assert!(cards.len() >= 3);
         assert_eq!(cards[0].kind, CardKind::Greeting);
         assert_eq!(cards[1].kind, CardKind::Gacha);
