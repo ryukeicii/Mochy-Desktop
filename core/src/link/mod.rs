@@ -397,6 +397,42 @@ pub fn local_address() -> Option<String> {
     found.first().map(|(_, ip)| ip.to_string())
 }
 
+const LINK_EQ_FREQS: [f32; 6] = [60.0, 230.0, 910.0, 3600.0, 7500.0, 14000.0];
+const LINK_EQ_TYPES: [&str; 6] = ["LSC", "PK", "PK", "PK", "PK", "HSC"];
+const LINK_EQ_PRESETS: &[(&str, &str, [f32; 6])] = &[
+    ("flat", "Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("bass", "Bass nya mendat mendut", [5.5, 3.0, 0.0, -0.5, 0.5, 1.0]),
+    ("vocal", "Vocal", [-1.5, 0.5, 3.5, 4.0, 1.5, -0.5]),
+    ("warm", "Warm", [3.0, 2.5, 0.5, -1.5, -2.0, -2.5]),
+    ("bright", "Bright", [-1.0, 0.0, 1.0, 2.5, 4.0, 4.5]),
+    ("vshape", "V-Shape", [4.5, 1.5, -2.5, -1.0, 2.5, 4.5]),
+    ("late", "Late Night", [-3.5, 1.0, 2.0, 1.5, -1.0, -3.0]),
+];
+
+fn pref_get<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let mut cur = root;
+    for &key in path {
+        cur = cur.get(key)?;
+    }
+    Some(cur)
+}
+
+fn pref_set(settings: &mut AppSettings, path: &[&str], value: Value) {
+    if !settings.prefs.is_object() {
+        settings.prefs = json!({});
+    }
+    let mut cur = &mut settings.prefs;
+    for &key in &path[..path.len().saturating_sub(1)] {
+        if !cur.get(key).is_some_and(Value::is_object) {
+            cur[key] = json!({});
+        }
+        cur = &mut cur[key];
+    }
+    if let Some(&last) = path.last() {
+        cur[last] = value;
+    }
+}
+
 fn computer_name() -> String {
     #[cfg(target_os = "macos")]
     {
@@ -1005,7 +1041,27 @@ impl LinkHub {
 
     async fn settings_json(&self) -> Value {
         let s = self.library.get_settings().await;
+        let eq_enabled = pref_get(&s.prefs, &["audioLab", "eq", "enabled"]).and_then(Value::as_bool).unwrap_or(false);
+        let eq_preset = pref_get(&s.prefs, &["audioLab", "eq", "presetId"]).and_then(Value::as_str).unwrap_or("flat");
+        let mut eq_options: Vec<Value> = LINK_EQ_PRESETS
+            .iter()
+            .map(|(id, label, _)| json!({ "value": id, "label": label }))
+            .collect();
+        if !LINK_EQ_PRESETS.iter().any(|(id, _, _)| *id == eq_preset) {
+            eq_options.push(json!({ "value": eq_preset, "label": "Custom" }));
+        }
+        let transition = pref_get(&s.prefs, &["playback", "transition"]).and_then(Value::as_str).unwrap_or("gapless");
+        let crossfade_secs = pref_get(&s.prefs, &["playback", "crossfadeSecs"])
+            .and_then(Value::as_f64)
+            .unwrap_or(6.0)
+            .clamp(1.0, 12.0);
         json!([
+            { "key": "eqEnabled", "section": "Audio Lab", "title": "Equalizer", "type": "switch", "value": eq_enabled },
+            { "key": "eqPreset", "section": "Audio Lab", "title": "Equalizer preset", "type": "choice", "value": eq_preset, "options": eq_options },
+            { "key": "transition", "section": "Playback", "title": "Song transition", "type": "choice", "value": transition,
+              "options": [{ "value": "gapless", "label": "Gapless" }, { "value": "crossfade", "label": "Crossfade" }] },
+            { "key": "crossfadeSeconds", "section": "Playback", "title": "Crossfade length", "type": "seconds",
+              "value": crossfade_secs, "min": 1.0, "max": 12.0, "step": 1.0 },
             { "key": "normalize", "section": "Playback", "title": "Even out loudness", "type": "switch", "value": s.normalize_volume },
             { "key": "audioQuality", "section": "YouTube", "title": "Audio quality", "type": "choice",
               "value": if s.high_quality_audio { "HIGH" } else { "LOW" },
@@ -1042,14 +1098,49 @@ impl LinkHub {
             return true;
         }
         let flag = value.as_bool();
+        let num = value.as_f64();
         let text = value.as_str().map(str::to_string);
-        match (key, flag, text) {
-            ("normalize", Some(v), _) => s.normalize_volume = v,
-            ("lyricsBlur", Some(v), _) => s.lyrics_blur = v,
-            ("lyricsGlow", Some(v), _) => s.lyrics_glow = v,
-            ("animatedBackgrounds", Some(v), _) => s.animated_backgrounds = v,
-            ("audioQuality", _, Some(v)) if v == "HIGH" || v == "LOW" => s.high_quality_audio = v == "HIGH",
-            ("playerBarStyle", _, Some(v)) if ["auto", "classic", "compact", "classicWithNav", "compactWithNav"].contains(&v.as_str()) => {
+        match (key, flag, num, text) {
+            ("normalize", Some(v), _, _) => s.normalize_volume = v,
+            ("lyricsBlur", Some(v), _, _) => s.lyrics_blur = v,
+            ("lyricsGlow", Some(v), _, _) => s.lyrics_glow = v,
+            ("animatedBackgrounds", Some(v), _, _) => s.animated_backgrounds = v,
+            ("eqEnabled", Some(v), _, _) => pref_set(&mut s, &["audioLab", "eq", "enabled"], json!(v)),
+            ("eqPreset", _, _, Some(v)) => {
+                let Some((_, _, gains)) = LINK_EQ_PRESETS.iter().find(|(id, _, _)| *id == v) else {
+                    return false;
+                };
+                let nodes: Vec<Value> = (0..6)
+                    .map(|i| {
+                        json!({
+                            "id": format!("b{i}"),
+                            "type": LINK_EQ_TYPES[i],
+                            "freq": LINK_EQ_FREQS[i],
+                            "gain": (gains[i] * 10.0).round() / 10.0,
+                            "q": if i == 0 || i == 5 { 0.71 } else { 1.41 },
+                            "enabled": true,
+                        })
+                    })
+                    .collect();
+                pref_set(&mut s, &["audioLab", "eq", "nodes"], Value::Array(nodes));
+                pref_set(&mut s, &["audioLab", "eq", "presetId"], Value::String(v.clone()));
+                if v != "flat" {
+                    pref_set(&mut s, &["audioLab", "eq", "enabled"], json!(true));
+                }
+            }
+            ("transition", _, _, Some(v)) if v == "gapless" || v == "crossfade" => {
+                pref_set(&mut s, &["playback", "transition"], Value::String(v));
+            }
+            ("crossfadeSeconds", _, Some(v), _) => {
+                let secs = v.clamp(1.0, 12.0).round();
+                pref_set(&mut s, &["playback", "crossfadeSecs"], json!(secs));
+                pref_set(&mut s, &["playback", "transition"], json!("crossfade"));
+            }
+            ("audioQuality", _, _, Some(v)) if v == "HIGH" || v == "LOW" => {
+                s.high_quality_audio = v == "HIGH";
+                s.audio_quality = if v == "HIGH" { "high" } else { "low" }.into();
+            }
+            ("playerBarStyle", _, _, Some(v)) if ["auto", "classic", "compact", "classicWithNav", "compactWithNav"].contains(&v.as_str()) => {
                 s.player_bar_style = v
             }
             _ => return false,
