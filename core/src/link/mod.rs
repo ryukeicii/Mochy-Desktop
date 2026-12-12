@@ -32,6 +32,8 @@ const MAX_WRONG_TRIES: u32 = 5;
 // a device that hasn't said hello for this long is closed or gone
 const LIVE_FOR_MS: i64 = 70_000;
 const HEARTBEAT: Duration = Duration::from_secs(20);
+// a phone on screen says hello every 20 seconds, so three minutes of silence while it answers ours means it can't get through
+const UNREACHABLE_AFTER_MS: i64 = 180_000;
 // a library is pulled again when the phone says it changed, but not more often than this
 const MIN_SYNC_GAP_MS: i64 = 90_000;
 // and at least this often while both are around
@@ -340,6 +342,10 @@ pub struct LinkHub {
     // devices that came back since the last heartbeat, synced at the next one
     returned: Mutex<HashSet<String>>,
     revision: AtomicI64,
+    // when each paired device last called this computer, and whether "they can't reach us" was raised this run
+    inbound: std::sync::Mutex<HashMap<String, i64>>,
+    started_at: i64,
+    unreachable_said: AtomicBool,
     controller: RwLock<Option<(String, i64)>>,
     // the steered device and the settings of this computer it last took, so only changes go after the first time
     followed: Mutex<Option<(String, serde_json::Map<String, Value>)>>,
@@ -525,6 +531,9 @@ impl LinkHub {
             sync_status: RwLock::new(HashMap::new()),
             syncing: Mutex::new(HashSet::new()),
             revision: AtomicI64::new(now_ms()),
+            inbound: std::sync::Mutex::new(HashMap::new()),
+            started_at: now_ms(),
+            unreachable_said: AtomicBool::new(false),
             controller: RwLock::new(None),
             followed: Mutex::new(None),
             cloud: Mutex::new(cloud_state),
@@ -562,6 +571,11 @@ impl LinkHub {
 
     fn changed(&self) {
         self.emit("link://changed", Value::Null);
+    }
+
+    // a line for the app's log file; eprintln goes nowhere in a windows gui build
+    fn note(&self, line: impl Into<String>) {
+        self.emit("link://log", Value::String(format!("[link] {}", line.into())));
     }
 
     // brings the link up, the server, the wi-fi watch, the hello loop and the remote's poll, and its events go to emit
@@ -633,11 +647,16 @@ impl LinkHub {
         match http::Server::start(LINK_PORT, handler).await {
             Ok(server) => {
                 let port = server.port;
+                if port != LINK_PORT {
+                    self.note(format!("port {LINK_PORT} was unavailable, link server on {port} instead"));
+                } else {
+                    self.note(format!("link server listening on 0.0.0.0:{port}, lan address {:?}", local_address()));
+                }
                 *slot = Some(server);
                 port
             }
             Err(e) => {
-                eprintln!("[link] couldn't start the link server: {e}");
+                self.note(format!("couldn't start the link server: {e}"));
                 0
             }
         }
@@ -1114,6 +1133,9 @@ impl LinkHub {
 
     async fn seen(&self, id: &str) {
         let now = now_ms();
+        if let Ok(mut inbound) = self.inbound.lock() {
+            inbound.insert(id.to_string(), now);
+        }
         let mut store = self.store.write().await;
         if let Some(d) = store.devices.iter_mut().find(|d| d.id == id) {
             // written at most once a minute, a phone calls every few seconds while it's steering
@@ -1132,6 +1154,9 @@ impl LinkHub {
             None => return,
         };
         let was_around = self.live.read().await.get(id).map(|l| now_ms() - l.seen_at < LIVE_FOR_MS).unwrap_or(false);
+        if !was_around {
+            self.note(format!("{id} came around at {host}:{port}"));
+        }
         let previous = self.live.read().await.get(id).cloned();
         let live = LiveDevice {
             id: id.to_string(),
@@ -1521,10 +1546,25 @@ impl LinkHub {
             let hub = self.clone();
             tokio::spawn(async move {
                 if let Some(hello) = hub.hello(&id).await {
+                    hub.check_reachable(&id);
                     hub.maybe_sync(&id, &hello).await;
                     hub.ask_cloud(&id, &hello).await;
                 }
             });
+        }
+    }
+
+    // this computer reaches the device, but the device hasn't reached this computer in a while: on windows that's
+    // nearly always the firewall turning its calls away, so the app is told once per run to check and repair it
+    fn check_reachable(&self, id: &str) {
+        let now = now_ms();
+        if now - self.started_at < UNREACHABLE_AFTER_MS || self.unreachable_said.load(Ordering::Relaxed) {
+            return;
+        }
+        let last_in = self.inbound.lock().ok().and_then(|m| m.get(id).copied()).unwrap_or(self.started_at);
+        if now - last_in >= UNREACHABLE_AFTER_MS && !self.unreachable_said.swap(true, Ordering::Relaxed) {
+            self.note(format!("{id} answers this computer but hasn't called it in {}s", (now - last_in) / 1000));
+            self.emit("link://unreachable", json!({ "id": id, "port": LINK_PORT }));
         }
     }
 
@@ -1563,7 +1603,14 @@ impl LinkHub {
                         }
                         Turned::Elsewhere => break,
                     },
-                    _ => break,
+                    Ok(r) => {
+                        self.note(format!("hello to {} at {host}:{port} answered {}", device.name, r.status()));
+                        break;
+                    }
+                    Err(e) => {
+                        self.note(format!("hello to {} at {host}:{port} failed: {e}", device.name));
+                        break;
+                    }
                 }
             }
         }

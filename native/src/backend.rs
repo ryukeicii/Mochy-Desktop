@@ -385,12 +385,42 @@ impl Backend {
                             "settings://changed" => {
                                 let _ = ev_req.send(Request::GetSettings);
                             }
+                            "link://unreachable" => {
+                                // a phone answers this computer but can't call it: check the firewall and put it right
+                                let (tell, wake) = (ev_link.clone(), ev_wake.clone());
+                                std::thread::spawn(move || {
+                                    let outcome = crate::firewall::ensure(true);
+                                    if let Some(msg) = crate::firewall::message(outcome, true) {
+                                        if tell.send(LinkReply::Toast(msg.into())).is_ok() {
+                                            wake();
+                                        }
+                                    }
+                                });
+                            }
+                            "link://log" => {
+                                if let Some(line) = payload.as_str() {
+                                    crate::diag::log(line);
+                                }
+                            }
                             _ => {}
                         }
                         let _ = (&ev_lib, &lib_for_ev);
                     })
                     .await;
                     link.window_shown();
+
+                    // phones reach this computer only once windows firewall lets this exe take calls, asked once per exe
+                    {
+                        let (tell, wake) = (link_outgoing.clone(), wake.clone());
+                        std::thread::spawn(move || {
+                            let outcome = crate::firewall::ensure(false);
+                            if let Some(msg) = crate::firewall::message(outcome, false) {
+                                if tell.send(LinkReply::Toast(msg.into())).is_ok() {
+                                    wake();
+                                }
+                            }
+                        });
+                    }
 
                     // send initial settings and link state right away
                     let initial_settings = library.get_settings().await;

@@ -3,6 +3,7 @@
 mod audio;
 mod backend;
 mod canvas;
+mod firewall;
 mod gfx;
 #[cfg(target_os = "linux")]
 mod gnome_panel;
