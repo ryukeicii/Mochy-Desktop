@@ -218,7 +218,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
             None => base,
         }
     };
-    let list = col().scroll_y(look.view).grow(1.0).min_h(0.0).gap(look.gap).pad(t, r, b, l);
+    let list = col().scroll_y(look.view).no_scrollbar().grow(1.0).min_h(0.0).gap(look.gap).pad(t, r, b, l);
 
     // untimed lyrics have no sung line, so they all sit plainly
     let Some(sung) = sung else {

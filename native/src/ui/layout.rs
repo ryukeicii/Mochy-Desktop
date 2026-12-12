@@ -1,7 +1,7 @@
 // the element tree a frame is described in, laid out with taffy (real css flexbox) and painted into the scene
 
 use super::icons::Icons;
-use super::{Axis, Hit, Id, Scroll};
+use super::{scrollbar_id, Axis, Hit, Id, Scroll};
 use crate::gfx::{Backdrop, Color, Fill, ImageId, Layer, Rect, Scene, TextStyle, TextSystem};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -58,13 +58,17 @@ pub struct El<'a> {
     id: Option<Id>,
     passive: bool,
     scroll: Option<(Id, Axis)>,
+    // a vertical scroll view shows a scrollbar unless it scrolls itself or has no room for one
+    scrollbar: bool,
+    // room kept clear above and below the scrollbar, for a page whose top band is covered by a fade or a header
+    bar_clear: (f32, f32),
     layer: Option<Layer>,
 }
 
 // every box is relatively positioned, so an absolute child sits against its own parent
 pub fn div<'a>() -> El<'a> {
     let style = Style { position: Position::Relative, ..Style::default() };
-    El { style, look: Look::default(), content: Content::None, children: Vec::new(), id: None, passive: false, scroll: None, layer: None }
+    El { style, look: Look::default(), content: Content::None, children: Vec::new(), id: None, passive: false, scroll: None, scrollbar: true, bar_clear: (0.0, 0.0), layer: None }
 }
 
 // a row with its children centred across it, the way nearly every row is set up
@@ -343,6 +347,18 @@ impl<'a> El<'a> {
         self
     }
 
+    // keeps a vertical scroll view's scrollbar hidden, for lyrics that follow the song and the narrow rail
+    pub fn no_scrollbar(mut self) -> Self {
+        self.scrollbar = false;
+        self
+    }
+
+    // keeps the scrollbar's track clear of a band at the top and bottom of the view
+    pub fn scrollbar_clear(mut self, top: f32, bottom: f32) -> Self {
+        self.bar_clear = (top.max(0.0), bottom.max(0.0));
+        self
+    }
+
     // scrolls its children sideways like a shelf row, moved by trackpad swipes or shift with the wheel
     pub fn scroll_x(mut self, id: Id) -> Self {
         self.scroll = Some((id, Axis::X));
@@ -528,6 +544,12 @@ impl Engine {
                 p.scene.pop_clip();
             }
         }
+        // a vertical scroll view that has somewhere to go shows a scrollbar along its right edge, on top of its content
+        if let (true, Some((id, Axis::Y))) = (draw_self && el.scrollbar && !visible.is_empty(), el.scroll) {
+            if let Some(state) = scrolls.get_mut(&id) {
+                paint_scrollbar(p, hits, id, state, rect, visible, el.bar_clear);
+            }
+        }
         if layered {
             p.scene.pop_layer();
         }
@@ -537,6 +559,42 @@ impl Engine {
         if moved {
             p.scene.pop_transform();
         }
+    }
+}
+
+// the bar's shape: a thin pill at rest that widens under the pointer, inset from the view's edge
+const BAR_INSET: f32 = 4.0;
+const BAR_REST: f32 = 5.0;
+const BAR_WIDE: f32 = 8.0;
+// the strip that takes the pointer, wider than the bar so it's easy to catch
+const BAR_HIT: f32 = 14.0;
+const THUMB_MIN: f32 = 32.0;
+
+fn paint_scrollbar(p: &mut Painter<'_>, hits: &mut Vec<Hit>, id: Id, state: &mut Scroll, rect: Rect, visible: Rect, clear: (f32, f32)) {
+    let top = rect.y + BAR_INSET + clear.0;
+    let len = (rect.h - BAR_INSET * 2.0 - clear.0 - clear.1).max(0.0);
+    if state.max < 1.0 || len < THUMB_MIN * 2.0 {
+        state.bar_len = 0.0;
+        return;
+    }
+    let thumb = (len * rect.h / (rect.h + state.max)).clamp(THUMB_MIN, len);
+    let thumb_y = top + (len - thumb) * (state.offset / state.max).clamp(0.0, 1.0);
+    state.bar_top = top;
+    state.bar_len = len;
+    state.thumb = thumb;
+
+    let glow = state.glow.clamp(0.0, 1.0);
+    let w = BAR_REST + (BAR_WIDE - BAR_REST) * glow;
+    let right = rect.x + rect.w - BAR_INSET;
+    // the track only shows once the bar is lit, the thumb always shows faintly so it's clear the page scrolls
+    if glow > 0.01 {
+        p.scene.fill(Rect::new(right - w, top, w, len), w * 0.5, crate::gfx::Color::WHITE.with_alpha(0.06 * glow));
+    }
+    p.scene.fill(Rect::new(right - w, thumb_y, w, thumb), w * 0.5, crate::gfx::Color::WHITE.with_alpha(0.3 + 0.3 * glow));
+
+    let strip = Rect::new(rect.x + rect.w - BAR_HIT, top, BAR_HIT, len).intersect(&visible);
+    if !strip.is_empty() {
+        hits.push(Hit { id: scrollbar_id(id), rect: strip, full: strip, scroll: None, passive: false });
     }
 }
 

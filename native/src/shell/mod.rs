@@ -1179,6 +1179,18 @@ impl Shell {
     }
 
     // snapshots only, types a search so the results page can be looked at
+    // one of the library's playlists opened on its page, for snapshots
+    pub fn snapshot_open_playlist(&mut self, id: &str) {
+        let title = self.library.snapshot().and_then(|s| s.playlists.iter().chain(&s.device_playlists).find(|p| p.id == id).map(|p| p.name.clone())).unwrap_or_default();
+        self.open(crate::pages::Opened { id: CollectionId::Playlist(id.to_string()), title, cover: None }, None);
+        self.route_progress = Some(1.0);
+    }
+
+    // the library on one of its tabs, for snapshots
+    pub fn snapshot_library_filter(&mut self, filter: usize) {
+        let _ = self.library.handle(LibraryAction::Filter(filter), &self.backend);
+    }
+
     pub fn snapshot_search(&mut self, query: &str) {
         self.tab = Tab::Search;
         self.search.query = query.to_string();

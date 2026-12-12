@@ -1506,7 +1506,7 @@ mod diag {
     }
 }
 
-// --snapshot out.png saves a frame, --bench n times n, and both take --scale --time --size --scroll --sidebar --pane --tab --pick --open --full --full-at --queue --pointer x,y and --phone with --insets top,bottom and --lyrics for the iphone layout
+// --snapshot out.png saves a frame, --bench n times n, and both take --scale --time --size --scroll --filter (library tab) --open-playlist id --scroll-collection --sidebar --pane --tab --pick --open --full --full-at --queue --pointer x,y and --phone with --insets top,bottom and --lyrics for the iphone layout
 fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let number = |name: &str, default: f32| value(name).and_then(|v| v.parse().ok()).unwrap_or(default);
@@ -1685,7 +1685,24 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
         shell.set_hero(hero_idx, time - number("--hero-age", 3.0));
         draw(&mut ui, &mut shell, time - 1.5);
     }
-    ui.scroll_to(ui::id("home"), number("--scroll", 0.0));
+    if let Some(playlist) = value("--open-playlist") {
+        shell.snapshot_open_playlist(playlist);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while shell.route_waiting() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            draw(&mut ui, &mut shell, time - 1.9);
+        }
+        draw(&mut ui, &mut shell, time - 1.8);
+    }
+    if let Some(filter) = value("--filter").and_then(|v| v.parse::<usize>().ok()) {
+        shell.snapshot_library_filter(filter);
+        draw(&mut ui, &mut shell, time - 1.8);
+    }
+    // --scroll moves the page on the open tab, home or library
+    let page = if value("--tab").map(String::as_str) == Some("library") { "library" } else { "home" };
+    ui.scroll_to(ui::id(page), number("--scroll", 0.0));
+    // --scroll-collection moves the song list of an album or playlist page opened with --open-playlist
+    ui.scroll_to(ui::id("collection-rows"), number("--scroll-collection", 0.0));
     draw(&mut ui, &mut shell, time - 1.0);
     draw(&mut ui, &mut shell, time);
 

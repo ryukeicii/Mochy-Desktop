@@ -83,6 +83,23 @@ pub(crate) struct Scroll {
     pub offset: f32,
     pub target: f32,
     pub max: f32,
+    // the scrollbar from the last frame, where its track runs and how tall its thumb is, for dragging
+    pub bar_top: f32,
+    pub bar_len: f32,
+    pub thumb: f32,
+    // how lit the scrollbar is, brighter under the pointer, while dragged and just after scrolling
+    pub glow: f32,
+}
+
+// the scrollbar of a scroll view takes the pointer under an id of its own
+pub(crate) fn scrollbar_id(scroll: Id) -> Id {
+    sub(scroll, 0x5c_0b_a7)
+}
+
+// where a thumb grabbed at grab (its distance from the thumb's top) sits for a pointer at y, as a scroll offset
+pub(crate) fn offset_for_thumb(s: &Scroll, y: f32, grab: f32) -> f32 {
+    let room = (s.bar_len - s.thumb).max(1.0);
+    (((y - grab) - s.bar_top) / room).clamp(0.0, 1.0) * s.max
 }
 
 // how far two fingers travel sideways to go back, and the pause that ends one swipe
@@ -114,6 +131,8 @@ pub struct Ui {
     swipe_undecided: (f32, f32),
     anims: anim::Anims,
     scrolls: HashMap<Id, Scroll>,
+    // a scrollbar being dragged, its scroll view and where on the thumb it was grabbed
+    dragging_bar: Option<(Id, f32)>,
     // when each scroll view last moved under the wheel, so things that scroll on their own can stay out of the way
     wheeled: HashMap<Id, f32>,
     engine: layout::Engine,
@@ -152,6 +171,7 @@ impl Ui {
             swipe_undecided: (0.0, 0.0),
             anims: anim::Anims::default(),
             scrolls: HashMap::new(),
+            dragging_bar: None,
             wheeled: HashMap::new(),
             engine: layout::Engine::default(),
             memory: HashMap::new(),
@@ -225,6 +245,40 @@ impl Ui {
                 }
             }
         }
+        // a scrollbar's thumb follows the pointer while held, and a press on its track jumps the thumb under it
+        if self.input.pressed {
+            if let (Some(hot), Some((_, y))) = (self.hot, pointer) {
+                if let Some((&scroll, s)) = self.scrolls.iter().find(|(id, _)| scrollbar_id(**id) == hot) {
+                    let thumb_top = s.bar_top + (s.bar_len - s.thumb).max(0.0) * if s.max > 0.0 { s.offset / s.max } else { 0.0 };
+                    let grab = if y >= thumb_top && y <= thumb_top + s.thumb { y - thumb_top } else { s.thumb * 0.5 };
+                    self.dragging_bar = Some((scroll, grab));
+                }
+            }
+        }
+        if !self.input.down {
+            self.dragging_bar = None;
+        }
+        if let (Some((scroll, grab)), Some((_, y))) = (self.dragging_bar, pointer) {
+            if let Some(s) = self.scrolls.get_mut(&scroll) {
+                let at = offset_for_thumb(s, y, grab);
+                s.offset = at;
+                s.target = at;
+                self.wheeled.insert(scroll, time);
+                self.moving = true;
+            }
+        }
+        // lit under the pointer or while dragged, and for a moment after the view scrolls, then it fades back
+        for (id, s) in self.scrolls.iter_mut() {
+            let bar = scrollbar_id(*id);
+            let recent = self.wheeled.get(id).is_some_and(|at| time - at < 0.9);
+            let want = if self.hot == Some(bar) || self.dragging_bar.is_some_and(|(d, _)| d == *id) { 1.0 } else if recent { 0.6 } else { 0.0 };
+            let next = s.glow + (want - s.glow) * (1.0 - (-dt * 10.0).exp());
+            if (next - s.glow).abs() > 0.002 {
+                self.moving = true;
+            }
+            s.glow = next;
+        }
+
         // each scroll view eases toward where a wheel or auto-follow asked
         let follow = 1.0 - (-dt * 18.0).exp();
         for s in self.scrolls.values_mut() {
@@ -524,6 +578,21 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dragging_the_thumb_maps_its_travel_onto_the_scroll() {
+        // a 400 tall track with a 100 tall thumb leaves 300 to travel, over 1000 of scroll
+        let s = Scroll { max: 1000.0, bar_top: 50.0, bar_len: 400.0, thumb: 100.0, ..Scroll::default() };
+        assert_eq!(super::offset_for_thumb(&s, 50.0, 0.0), 0.0);
+        assert_eq!(super::offset_for_thumb(&s, 200.0, 0.0), 500.0);
+        assert_eq!(super::offset_for_thumb(&s, 350.0, 0.0), 1000.0);
+        // grabbed 40 down the thumb, the thumb's top is 40 above the pointer
+        assert_eq!(super::offset_for_thumb(&s, 240.0, 40.0), 500.0);
+        // past either end it stops there
+        assert_eq!(super::offset_for_thumb(&s, -100.0, 0.0), 0.0);
+        assert_eq!(super::offset_for_thumb(&s, 9_000.0, 0.0), 1000.0);
+        assert_ne!(super::scrollbar_id(7), 7);
+    }
+
     use super::*;
 
     #[test]

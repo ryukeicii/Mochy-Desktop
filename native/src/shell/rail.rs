@@ -53,6 +53,7 @@ pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text: &
     // your playlists join liked here once the native app reads your library
     let playlists = col()
         .scroll_y(id("rail-scroll"))
+        .no_scrollbar()
         .grow(1.0)
         .min_h(0.0)
         .w_full()

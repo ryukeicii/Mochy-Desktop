@@ -254,7 +254,15 @@ impl CollectionPage {
     #[allow(clippy::too_many_arguments)]
     fn rows<'a>(&'a self, ui: &mut Ui, covers: &mut Covers<'_>, playing: Option<&str>, artist_w: f32, top: f32, viewport_h: f32, drag: &Reorder, action: &mut Action) -> El<'a> {
         let list_id = id("collection-rows");
-        let list = col().scroll_y(list_id).grow(1.0).min_h(0.0).gap(2.0).pad(top, LIST_RIGHT, 60.0, 0.0).child(header(artist_w, self.editable));
+        // the bar runs alongside the songs, below the column titles and the fade band the page paints over the top
+        let list = col()
+            .scroll_y(list_id)
+            .scrollbar_clear(top.max(FADE_TO), 24.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(2.0)
+            .pad(top, LIST_RIGHT, 60.0, 0.0)
+            .child(header(artist_w, self.editable));
         match &self.loaded {
             None => {
                 let block = |w: f32| div().h(12.0).w(w).radius(6.0).bg(Color::WHITE.with_alpha(0.12));
