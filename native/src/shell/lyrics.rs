@@ -1,7 +1,7 @@
 // the phone's lyrics (LyricsGlowLine, LyricsScreen, LyricsStagger) for the right pane and the full player, with anchored scaling, a springy rise and swell per letter, a trailing agsl bloom, linger on exit and click to seek
 
 use super::lyrics_anim::{
-    backing_presence, settled_swell, split_line, sweep_head, InterludeState, KaraokeFrame, LineMotion, LineParts, ACTIVE_SCALE,
+    backing_presence, settled_swell, split_line, sweep_head, InterludeState, KaraokeFrame, LineMotion, LineParts, WordSpan, ACTIVE_SCALE,
     BACKING_SCALE, BLOOM_LAG_CHARS, BLOOM_RADIUS_PX, BLOOM_SPAN_CHARS, BLOOM_STRENGTH, BLUR_SECS, DEFAULT_SCALE, DROP_EM,
     HELD_LIFT_EM, HELD_ZOOM, INTERLUDE_SECS, LOOK_SECS, PAST_ALPHA, PAST_SCALE, RECENTER_SECS, RESTING_ALPHA, REST_GLOW, SOFT,
     UNSUNG_ALPHA, UPCOMING_ALPHA, UPCOMING_SCALE,
@@ -188,7 +188,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
     let lags: Vec<f32> = ui.memory::<Follow>(follow_id(look)).lags.iter().map(|l| l.0).collect();
     let lag = |i: usize| lags.get(i).copied().unwrap_or(0.0);
     let size = look.size;
-    let words = || bold(size, Color::WHITE).line_height(1.24);
+    let words = || bold(size, Color::WHITE).line_height(1.24).tracking(-0.01);
     let r_size = (size * 0.44).clamp(12.0, 22.0);
     let roman_style = || font(r_size, Color::WHITE).line_height(1.28).tracking(-0.01);
     // japanese and chinese readings sit under their own words, so they never also come as a line underneath
@@ -507,9 +507,12 @@ fn sung_words<'a>(
         let size = style.size;
         // with readings each wrapped line keeps a row under it, so the words move up to the top of their line and the room is all below
         let shift = readings.as_ref().map_or(0.0, Readings::shift);
-        let line_pitch = if readings.is_some() { size * style.line_height } else { size * 1.2 };
+        let line_pitch = size * style.line_height;
+        let dpi = p.scene.scale();
+        let laid = frame.timed.then(|| p.text.layout(&text_owned, style, dpi));
+        let centers = laid.as_deref().map(|l| word_centers(&frame.spans, l)).unwrap_or_default();
         let look = |g: &GlyphAt| {
-            let l = glyph_look(&text_owned, &frame, size, g);
+            let l = glyph_look(&text_owned, &frame, size, &centers, g);
             GlyphLook { dy: l.dy - shift, ..l }
         };
         let bloom_val = (BLOOM_STRENGTH * frame.glow * frame.wave_amplitude).clamp(0.0, BLOOM_STRENGTH);
@@ -519,19 +522,17 @@ fn sung_words<'a>(
         // one shader layer gives both glows and there's no layer at all while neither shows, the switch is invisible since both start from zero
         let glow_layer = if rest_val > 0.004 || (frame.timed && bloom_val > 0.01) {
             bloom_shader.as_ref().map(|shader| {
-                let dpi = p.scene.scale();
                 let eff_scale = dpi * row_scale;
                 let bounds = rect.outset(pad);
                 let effect = shader
                     .effect()
                     .float2("layerSize", bounds.w * eff_scale, bounds.h * eff_scale)
                     .float("rest", rest_val)
-                    .float("bloomR", BLOOM_RADIUS_PX * (size / 32.0).clamp(0.85, 1.35))
+                    .float("bloomR", BLOOM_RADIUS_PX * (size / 32.0).clamp(0.85, 1.35) * eff_scale)
                     .float("highQuality", if high_bloom { 1.0 } else { 0.0 })
                     .float("flowDir", 1.0);
-                let effect = if frame.timed {
-                    let laid = p.text.layout(&text_owned, style, dpi);
-                    let geom = bloom_geometry(&text_owned, &frame, &laid, size, pad, eff_scale, line_pitch, shift);
+                let effect = if let Some(laid) = laid.as_deref() {
+                    let geom = bloom_geometry(&text_owned, &frame, laid, size, pad, eff_scale, line_pitch, shift);
                     effect
                         .float("headX", geom.head_x)
                         .float("sweepX", geom.sweep_x)
@@ -721,11 +722,11 @@ fn bloom_geometry(text: &str, frame: &KaraokeFrame, laid: &crate::gfx::Laid, siz
         soft: SOFT * size * 0.52 * scale,
         pitch: lh * scale,
         head_x: px(head_x_scene),
-        line_top: px(top(head_line) - band * 0.28),
-        line_bottom: px(top(head_line) + band * 1.28),
+        line_top: px(top(head_line) - band * if has_prev { 0.35 } else { 0.45 }),
+        line_bottom: px(top(head_line) + band * 1.45),
         line_start: px(cur_start),
-        prev_top: px(top(head_line.saturating_sub(1)) - band * 0.28),
-        prev_bottom: px(top(head_line.saturating_sub(1)) + band * 1.28),
+        prev_top: px(top(head_line.saturating_sub(1)) - band * 0.45),
+        prev_bottom: px(top(head_line.saturating_sub(1)) + band * 1.25),
         prev_end: px(prev_end),
         has_prev,
     }
@@ -741,7 +742,25 @@ fn sweep_edge(text: &str, frame: &KaraokeFrame, laid: &crate::gfx::Laid) -> Opti
     Some((g.line, g.left + (head - k as f32) * g.advance))
 }
 
-fn glyph_look(text: &str, frame: &KaraokeFrame, size: f32, g: &GlyphAt) -> GlyphLook {
+// horizontal bounding center of each timed word per wrapped line, computed from laid glyphs
+fn word_centers(spans: &[WordSpan], laid: &crate::gfx::Laid) -> Vec<(usize, usize, f32)> {
+    let mut bounds: Vec<(usize, usize, f32, f32)> = Vec::with_capacity(spans.len());
+    for g in &laid.glyphs {
+        let Some(wi) = spans.iter().rposition(|s| s.start_byte <= g.start && g.start < s.end_byte) else {
+            continue;
+        };
+        let (lo, hi) = (g.left, g.left + g.advance);
+        if let Some(entry) = bounds.iter_mut().find(|e| e.0 == wi && e.1 == g.line) {
+            entry.2 = entry.2.min(lo);
+            entry.3 = entry.3.max(hi);
+        } else {
+            bounds.push((wi, g.line, lo, hi));
+        }
+    }
+    bounds.into_iter().map(|(wi, line, lo, hi)| (wi, line, (lo + hi) * 0.5)).collect()
+}
+
+fn glyph_look(text: &str, frame: &KaraokeFrame, size: f32, word_centers: &[(usize, usize, f32)], g: &GlyphAt) -> GlyphLook {
     let dim = Color::WHITE.with_alpha(UNSUNG_ALPHA);
     if !frame.timed {
         // line synced lyrics, the whole line rises smoothly on a soft critically damped spring
@@ -752,7 +771,6 @@ fn glyph_look(text: &str, frame: &KaraokeFrame, size: f32, g: &GlyphAt) -> Glyph
         return GlyphLook::plain(dim);
     };
     let w = &frame.spans[wi];
-    let letters = w.letters.max(1) as f32;
     let c = c_idx as f32;
     let head = sweep_head(&frame.spans, wi, frame.now);
     let lit = ((head + SOFT - c) / (2.0 * SOFT)).clamp(0.0, 1.0);
@@ -763,8 +781,13 @@ fn glyph_look(text: &str, frame: &KaraokeFrame, size: f32, g: &GlyphAt) -> Glyph
     let swell = settled_swell(raw_swell);
     let mean_swell = frame.mean_swell(wi);
     let scale = 1.0 + HELD_ZOOM * swell;
-    // spread letters gently about the word's centre using uniform char pitch so wide glyphs like 'm' never crowd their neighbour
-    let dx = (c + 0.5 - letters * 0.5) * (size * 0.30) * HELD_ZOOM * mean_swell;
+    // spread letters about each word's laid bounding center so wide and narrow glyphs keep their natural spacing
+    let g_center = g.left + g.advance * 0.5;
+    let word_center = word_centers
+        .iter()
+        .find(|&&(word_i, ln, _)| word_i == wi && ln == g.line)
+        .map_or(g_center, |&(_, _, c)| c);
+    let dx = (g_center - word_center) * HELD_ZOOM * mean_swell;
     let dy = DROP_EM * size * frame.wave_amplitude * (1.0 - rise) - HELD_LIFT_EM * size * swell;
     let base = GlyphLook { color: Color::WHITE, sweep: None, dx, dy, scale };
     if !any_lit {

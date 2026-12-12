@@ -46,12 +46,12 @@ const SWELL_LEAD: f32 = 0.35;
 const SWELL_SPAN: f32 = 1.40;
 pub(crate) const HELD_ZOOM: f32 = 0.075;
 pub(crate) const HELD_LIFT_EM: f32 = 0.08;
-pub(crate) const BLOOM_STRENGTH: f32 = 1.6;
-pub(crate) const BLOOM_RADIUS_PX: f32 = 2.6;
+pub(crate) const BLOOM_STRENGTH: f32 = 0.85;
+pub(crate) const BLOOM_RADIUS_PX: f32 = 3.5;
 pub(crate) const BLOOM_LAG_CHARS: f32 = 1.6;
 pub(crate) const BLOOM_SPAN_CHARS: f32 = 3.5;
 // the thin glow on letters already sung, drawn by the same few taps as the bloom so it hugs the letters instead of spreading
-pub(crate) const REST_GLOW: f32 = 0.45;
+pub(crate) const REST_GLOW: f32 = 0.20;
 
 // backing vocals in brackets sit smaller underneath and fold open and shut on a smoothstep
 pub(crate) const BACKING_SCALE: f32 = 21.0 / 32.0;
