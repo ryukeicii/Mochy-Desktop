@@ -724,7 +724,8 @@ impl Shell {
 
     // a song that's meant to be playing but hasn't moved for the skip timeout counts as failed
     fn watch_stall(&mut self, now: f32) {
-        if !self.playing() || self.player.error().is_some() {
+        // a song waiting on the sound output after a switch has its own retries, so it isn't skipped as a stuck download
+        if !self.playing() || self.player.error().is_some() || self.player.output_stalled() || self.player.speaker_idle() {
             self.play.stall = None;
             return;
         }

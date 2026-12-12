@@ -55,10 +55,31 @@ pub(crate) fn has_device(id: &str) -> bool {
 }
 
 // the picked or default output device at its own rate, so the system never switches the hardware's rate under other apps
-pub(crate) fn open(shared: Arc<Shared>, preferred: Option<&str>, make_ring: impl FnOnce(u32, usize) -> Consumer<f32>) -> Result<Output, String> {
+pub(crate) fn open(shared: Arc<Shared>, preferred: Option<&str>, mut make_ring: impl FnMut(u32, usize) -> Consumer<f32>) -> Result<Output, String> {
     let host = cpal::default_host();
     let device = pick(&host, preferred).ok_or("There's no sound output on this computer.")?;
-    let supported = device.default_output_config().map_err(|_| "Couldn't use the sound output. Check your speakers or headphones.".to_string())?;
+    let first = match open_on(&device, shared.clone(), &mut make_ring) {
+        Ok(output) => return Ok(output),
+        Err(e) => e,
+    };
+    // windows' follow-the-default device can refuse while a bluetooth output is still settling, and the same endpoint opened directly often works
+    match default_device().and_then(|id| host.device_by_id(&id)) {
+        Some(direct) => open_on(&direct, shared, &mut make_ring).map_err(|_| first),
+        None => Err(first),
+    }
+}
+
+// what went wrong goes in the log with the device's name, the message people see stays plain
+fn refused(device: &cpal::Device, step: &str, error: impl std::fmt::Display, message: &str) -> String {
+    let name = device.description().ok().map(|d| d.name().to_string()).unwrap_or_else(|| "?".into());
+    crate::diag::log(&format!("sound output {name}: {step} failed: {error}"));
+    message.to_string()
+}
+
+fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMut(u32, usize) -> Consumer<f32>) -> Result<Output, String> {
+    let supported = device
+        .default_output_config()
+        .map_err(|e| refused(device, "config", e, "Couldn't use the sound output. Check your speakers or headphones."))?;
     let rate = supported.sample_rate();
     let channels = supported.channels() as usize;
     let mut ring = make_ring(rate, channels);
@@ -126,11 +147,14 @@ pub(crate) fn open(shared: Arc<Shared>, preferred: Option<&str>, make_ring: impl
     };
     // a device unplugged or switched off ends the stream, and the player rebuilds it on the next frame
     let lost = shared.clone();
-    let errors = move |_: cpal::Error| lost.lost.store(true, Ordering::Release);
+    let errors = move |e: cpal::Error| {
+        crate::diag::log(&format!("sound output stream error: {e}"));
+        lost.lost.store(true, Ordering::Release);
+    };
     let stream = device
         .build_output_stream::<f32, _, _>(supported.config(), callback, errors, None)
-        .map_err(|_| "Couldn't open the sound output. Check your speakers or headphones.".to_string())?;
-    stream.play().map_err(|_| "Couldn't start the sound output. Check your speakers or headphones.".to_string())?;
+        .map_err(|e| refused(device, "open", e, "Couldn't open the sound output. Check your speakers or headphones."))?;
+    stream.play().map_err(|e| refused(device, "start", e, "Couldn't start the sound output. Check your speakers or headphones."))?;
     let device_name = device.description().ok().map(|d| d.name().to_string());
     Ok(Output { _stream: stream, rate, channels, device: device.id().ok(), device_name })
 }
