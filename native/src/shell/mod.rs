@@ -716,6 +716,7 @@ impl Shell {
                 self.settings = s;
                 self.settings_ui.devices.device_name_synced = false;
                 self.apply_settings();
+                self.refresh_greeting();
                 // if a controlling phone toggled video or cover quality remotely, start or refresh the stream right away
                 let now_yt = settings_prefs::yt_video_enabled(&self.settings);
                 let now_canvas = settings_prefs::animated_covers_enabled(&self.settings);

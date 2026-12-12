@@ -56,6 +56,15 @@ impl ProfilesUi {
 }
 
 impl Shell {
+    // the home greets with the active profile's name, the one the profile page shows and renaming changes, and with onboarding's name or the computer's when it has none
+    pub(crate) fn refresh_greeting(&mut self) {
+        let name = self.profiles.active().map(|p| p.name.trim().to_string()).filter(|n| !n.is_empty());
+        let name = name.unwrap_or_else(|| super::settings_prefs::profile_name(&self.settings));
+        self.home.set_greeting_name(&name);
+    }
+}
+
+impl Shell {
     pub(crate) fn accept_profiles(&mut self, news: ProfileNews) {
         let ui = &mut self.profiles;
         match news {
@@ -65,6 +74,7 @@ impl Shell {
                 ui.setup_pin.clear();
                 ui.new_name.clear();
                 ui.delete_armed = None;
+                self.refresh_greeting();
             }
             ProfileNews::Failed(message) => self.toast(message),
             ProfileNews::Checked { id, result } => {

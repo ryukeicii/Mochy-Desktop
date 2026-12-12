@@ -335,6 +335,10 @@ fn finish_onboarding(shell: &mut Shell) {
     if !name.is_empty() {
         set_pref(&mut shell.settings, &["profile", "name"], json!(name.clone()));
         shell.home.set_greeting_name(&name);
+        // the profile itself carries the name too, so the greeting and the profile page agree after a restart
+        if let Some(active) = shell.profiles.active().map(|p| p.id.clone()) {
+            shell.backend.profile(crate::backend::ProfileEdit::Rename { id: active, name: name.clone() });
+        }
     }
     if let Some(av) = shell.onboarding.avatar_path.clone() {
         set_pref(&mut shell.settings, &["profile", "avatarPath"], json!(av));
