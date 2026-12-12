@@ -4,6 +4,7 @@ use super::alert::{Alert, AlertAction};
 use super::settings_prefs::{animated_covers_enabled, autoplay_enabled, canvas_high_quality, crossfade_secs, high_quality_stream, pref_bool, pref_f32, yt_video_enabled};
 use super::{LyricsState, Shell};
 use crate::backend::Playable;
+use mochy_core::library::PlayerSession;
 use mochy_core::link::RemoteView;
 use mochy_core::youtube::models::{NextResult, SongItem, YTItem};
 use std::collections::HashSet;
@@ -32,6 +33,9 @@ const LINK_WAIT_SECS: f32 = 40.0;
 // a song that played this far proves the speaker and the connection work again
 const PLAYING_AGAIN_SECS: f64 = 2.0;
 
+// how often the queue and the playhead are written down while a song plays, for "Save last state"
+const SESSION_SAVE_SECS: f32 = 10.0;
+
 // youtube's radio for a song, and where its next page starts
 #[derive(Clone, Default)]
 pub(crate) struct Radio {
@@ -56,6 +60,11 @@ pub(crate) struct PlayQueue {
     pub stall: Option<(f64, f32)>,
     // songs that failed one after another, back to zero once one really plays
     pub failures: u8,
+    // the song restored from last time and the second to start it from once its stream lands
+    pub seek_on_load: Option<(String, f64)>,
+    // what was last written down for "Save last state": song, index, queue length and paused, and when
+    pub saved: Option<(String, usize, usize, bool)>,
+    pub saved_at: f32,
 }
 
 impl Shell {
@@ -269,6 +278,9 @@ impl Shell {
     // fresh asks youtube for a new link instead of the one it gave last time, for a retry
     fn start_index(&mut self, index: usize, fresh: bool) {
         let Some(song) = self.queue.get(index).cloned() else { return };
+        if self.play.seek_on_load.as_ref().is_some_and(|(id, _)| *id != song.id) {
+            self.play.seek_on_load = None;
+        }
         self.index = index;
         self.reported = None;
         self.play.stall = None;
@@ -445,10 +457,16 @@ impl Shell {
 
     // where the song the player shows has got to, this computer's or the steered phone's
     pub(crate) fn position(&self) -> f64 {
+        if let Some(at) = self.restored_at() {
+            return at;
+        }
         self.steered().map_or_else(|| self.player.position(), super::steer::position)
     }
 
     pub(crate) fn duration(&self) -> f64 {
+        if self.restored_at().is_some() {
+            return self.current.as_ref().and_then(|s| s.duration).map_or(0.0, |d| d as f64);
+        }
         self.steered().map_or_else(|| self.player.duration(), |r| r.duration)
     }
 
@@ -490,6 +508,10 @@ impl Shell {
                     let duration = song.duration.or(listed(self)).unwrap_or(0.0);
                     self.stream_meta = Some(song.meta);
                     self.player.load(song.buffer, duration, loudness);
+                    // a song restored from last time carries on from the second it was left at
+                    if let Some((_, at)) = self.play.seek_on_load.take_if(|(id, _)| *id == song_id) {
+                        self.player.seek(at);
+                    }
                     // the stall clock starts over now the song is here, so the wait for its link isn't counted twice
                     self.play.stall = None;
                 }
@@ -625,6 +647,7 @@ impl Shell {
     // the player's news since the last frame, a song that finished, moved on by itself or couldn't play, and it runs while the window is hidden too
     pub(crate) fn tick_playback(&mut self, now: f32) {
         self.player.keep_output_alive();
+        self.keep_session(now);
         if self.sleep_timer.tick() {
             if self.steered().is_some() {
                 self.backend.link_remote_command("pause", None);
@@ -797,6 +820,51 @@ impl Shell {
 }
 
 // the player's sound output errors, the ones that mean every song will fail until the speakers or headphones are sorted
+impl Shell {
+    // the queue from last time comes back paused on the same song and second, and play carries on from there
+    pub(crate) fn restore_session(&mut self, session: Option<PlayerSession>) {
+        let Some(session) = session else { return };
+        if !pref_bool(&self.settings, &["playback", "rememberState"], true) || self.current.is_some() || !self.queue.is_empty() {
+            return;
+        }
+        let Some(song) = session.queue.get(session.index).cloned() else { return };
+        let at = session.position.max(0.0);
+        self.play.saved = Some((song.id.clone(), session.index, session.queue.len(), true));
+        self.play.saved_at = self.clock_at;
+        self.play.seek_on_load = (at >= 1.0).then(|| (song.id.clone(), at));
+        self.queue = session.queue;
+        self.index = session.index;
+        self.current = Some(song);
+        self.push_player_mirror(true);
+    }
+
+    // the second a restored song will start from while nothing is loaded yet, so the player shows where it was left
+    fn restored_at(&self) -> Option<f64> {
+        if self.player.has_song() || self.steered().is_some() {
+            return None;
+        }
+        let (id, at) = self.play.seek_on_load.as_ref()?;
+        self.current.as_ref().is_some_and(|s| s.id == *id).then_some(*at)
+    }
+
+    // writes the queue and the playhead down when the song or the queue changes, on pause, and every few seconds while playing
+    fn keep_session(&mut self, now: f32) {
+        if self.steer.is_some() || !pref_bool(&self.settings, &["playback", "rememberState"], true) {
+            return;
+        }
+        let Some(song) = self.current.as_ref() else { return };
+        let key = (song.id.clone(), self.index, self.queue.len(), !self.playing());
+        let changed = self.play.saved.as_ref() != Some(&key);
+        if !changed && (key.3 || now - self.play.saved_at < SESSION_SAVE_SECS) {
+            return;
+        }
+        let session = PlayerSession { queue: self.queue.clone(), index: self.index, position: self.position(), title: Some(song.title.clone()) };
+        self.play.saved = Some(key);
+        self.play.saved_at = now;
+        self.backend.save_session(session);
+    }
+}
+
 fn is_output_error(message: &str) -> bool {
     message.contains("sound output") || message.contains("Couldn't set up playback")
 }

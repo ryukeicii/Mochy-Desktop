@@ -733,6 +733,7 @@ impl Shell {
                 self.maybe_check_update();
             }
             Reply::Storage(stats) => self.storage = stats,
+            Reply::Session(session) => self.restore_session(session),
             Reply::LocalTracks { tracks, scanning } => self.local.accept(tracks, scanning),
             Reply::Outputs(list) => self.accept_outputs(list),
             Reply::PickedPicture(path) => self.playlist_form.picked(path),

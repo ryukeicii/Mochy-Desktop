@@ -3,7 +3,7 @@
 use crate::audio::stream::StreamBuffer;
 use mochy_core::integrations::discord::{Activity, Discord, DiscordStatus};
 use mochy_core::integrations::scrobble::{self, Accounts, Listen};
-use mochy_core::library::{AppSettings, Library, LibrarySnapshot};
+use mochy_core::library::{AppSettings, Library, LibrarySnapshot, PlayerSession};
 use mochy_core::modules::{self, Module};
 use mochy_core::profiles::{self, Check, Registry};
 use mochy_core::updater::{self, Prepared, Release};
@@ -97,6 +97,8 @@ pub struct StorageStats {
 }
 
 pub enum Reply {
+    // the queue, song and second left playing last time, sent once at startup
+    Session(Option<PlayerSession>),
     Home(Result<HomePage, String>),
     // one kind of home's recommendation rows, sent as soon as it's ready rather than waiting on the slowest
     Recommended(RowKind, Vec<FeedSection>),
@@ -264,6 +266,7 @@ enum Request {
     ToggleLike(SongItem),
     Playlist(PlaylistEdit),
     RecordPlay(SongItem),
+    SaveSession(PlayerSession),
     RecordListen { song: SongItem, started_ms: i64, listened_ms: i64 },
     GetSettings,
     UpdateSettings(AppSettings),
@@ -395,6 +398,7 @@ impl Backend {
                     // send initial settings and link state right away
                     let initial_settings = library.get_settings().await;
                     let _ = outgoing.send(Reply::Settings(initial_settings.clone()));
+                    let _ = outgoing.send(Reply::Session(library.get_session().await));
                     let _ = outgoing.send(Reply::LocalTracks { tracks: local.all().await, scanning: false });
                     let _ = link_outgoing.send(LinkReply::State(link.state().await));
                     wake();
@@ -661,6 +665,10 @@ impl Backend {
                                 }
                                 Request::RecordPlay(song) => {
                                     library.record_play(song).await;
+                                    None
+                                }
+                                Request::SaveSession(session) => {
+                                    library.save_session(session).await;
                                     None
                                 }
                                 Request::RecordListen { song, started_ms, listened_ms } => {
@@ -1278,6 +1286,10 @@ impl Backend {
 
     pub fn record_play(&self, song: SongItem) {
         let _ = self.requests.send(Request::RecordPlay(song));
+    }
+
+    pub fn save_session(&self, session: PlayerSession) {
+        let _ = self.requests.send(Request::SaveSession(session));
     }
 
     pub fn update_settings(&self, settings: AppSettings) {
