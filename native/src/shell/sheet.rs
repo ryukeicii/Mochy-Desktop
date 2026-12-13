@@ -42,6 +42,7 @@ enum Act {
     Download,
     PlayNext,
     AddToPlaylist,
+    ToggleLike,
     Share,
     ViewAlbum,
     ViewArtist,
@@ -231,8 +232,10 @@ fn layout(shell: &Shell, target: &Target) -> ([Item; 2], Vec<Vec<Item>>) {
     match target {
         Target::Song { song, playlist, queued } => {
             let from_player = shell.sheet.anchor == id("fp-more");
+            let liked = shell.liked_ids.contains(&song.id);
+            let like_item = Item(Act::ToggleLike, if liked { "heartFilled" } else { "heart" }, if liked { "Unlike" } else { "Like" });
             let mut groups = vec![
-                vec![Item(Act::AddToPlaylist, "playlistAdd", "Add to a playlist"), Item(Act::Share, "share", "Share"), Item(Act::ViewAlbum, "album", "View album"), Item(Act::ViewArtist, "artist", "View artist")],
+                vec![like_item, Item(Act::AddToPlaylist, "playlistAdd", "Add to a playlist"), Item(Act::Share, "share", "Share"), Item(Act::ViewAlbum, "album", "View album"), Item(Act::ViewArtist, "artist", "View artist")],
                 vec![Item(Act::StartRadio, "radio", "Start radio"), Item(Act::AddToQueue, "queueMusic", "Add to queue")],
             ];
             if from_player {
@@ -413,6 +416,9 @@ fn action_clicks(shell: &mut Shell, ui: &Ui, target: Target) {
         (Act::AddToQueue, Target::Song { song, .. }) => {
             shell.add_to_queue(song.clone());
             shell.toast("Added to the end of the queue.".into());
+        }
+        (Act::ToggleLike, Target::Song { song, .. }) => {
+            shell.toggle_like_song(song.clone());
         }
         (Act::StartRadio, Target::Song { song, .. }) => {
             // the playing song keeps going with its radio behind it, and any other song starts its own

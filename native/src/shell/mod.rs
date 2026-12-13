@@ -470,7 +470,14 @@ impl Shell {
     }
 
     pub(crate) fn toggle_like(&mut self) {
-        let Some(song) = self.current.clone().filter(|_| self.steer.is_none()) else { return };
+        let Some(song) = self.current.clone() else { return };
+        self.toggle_like_song(song);
+    }
+
+    pub(crate) fn toggle_like_song(&mut self, song: SongItem) {
+        if self.steer.is_some() {
+            return;
+        }
         if !self.liked_ids.remove(&song.id) {
             self.liked_ids.insert(song.id.clone());
         }
@@ -1982,9 +1989,7 @@ impl Shell {
         let playing_id = self.current.as_ref().map(|s| s.id.clone());
         let sounding = self.playing();
         let frame = self.page_frame(main, content_x, m);
-        if m.phone {
-            scene.fill(main, 0.0, Color::BLACK);
-        }
+        scene.fill(main, 0.0, if m.phone { Color::BLACK } else { PANEL });
         // your own playlist's songs can be dragged into a new order, and a drop is saved by song id
         page.editable = matches!(&page.opened.id, CollectionId::Playlist(pid) if sheet::is_yours(self, pid));
         let (drag, moved) = page.reorder(ui);
