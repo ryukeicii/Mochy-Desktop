@@ -17,7 +17,8 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::units::Time;
+use symphonia::core::units::{Time, TimeBase, Timestamp};
+use openjoc_api::{BinauralConfig, OpenJocConfig, OpenJocPacket, OpenJocSession, RenderMode};
 
 // the resampler takes the song this many frames at a time
 const CHUNK: usize = 1024;
@@ -37,7 +38,8 @@ pub(crate) enum Command {
 // the song being decoded, its demuxer, its decoder and the resampler between its rate and the speaker's
 struct Session {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
+    decoder: Option<Box<dyn AudioDecoder>>,
+    joc: Option<OpenJocSession>,
     track: u32,
     meta: super::DecodedMeta,
     resampler: Option<Fft<f32>>,
@@ -46,6 +48,10 @@ struct Session {
     // frames to throw away after a seek, which lands a little before where it was asked to
     skip: u64,
     scratch: Vec<f32>,
+    dash_source: Option<(Arc<StreamBuffer>, u32)>,
+    time_base: Option<TimeBase>,
+    input_rate: u32,
+    demux_failed: bool,
 }
 
 // a song with what it needs around its session, its bytes, its loudness evening, its length and how far it has been decoded
@@ -138,6 +144,7 @@ impl Decoder {
                 self.shared.ended.store(false, Ordering::Release);
                 self.current = match open(buffer.clone(), self.rate) {
                     Ok(session) => {
+                        session.log_dash_format();
                         if let Ok(mut slot) = self.shared.decoded.lock() {
                             *slot = session.meta.clone();
                         }
@@ -172,8 +179,15 @@ impl Decoder {
                     self.queued = Some(Queued { buffer: fade.next.buffer, gain: fade.next.gain, duration: fade.next.duration });
                 }
                 if let Some(track) = &mut self.current {
+                    let seconds = if track.session.dash_source.is_some() && track.duration > 0.0 {
+                        seconds.min((track.duration - 1.0 / self.rate as f64).max(0.0))
+                    } else {
+                        seconds
+                    };
+                    if !track.session.seek(seconds) {
+                        return;
+                    }
                     self.ready.clear();
-                    track.session.seek(seconds);
                     track.frames = (seconds * self.rate as f64) as u64;
                     self.flush(seconds);
                     self.shared.decoded_all.store(false, Ordering::Release);
@@ -244,11 +258,16 @@ impl Decoder {
 
     // the song ran out, a failed download says so unless the song was skipped, a queued song follows with no gap, otherwise the speaker plays out what's left
     fn finish_current(&mut self) {
-        if let Some(track) = self.current.as_ref().filter(|t| t.buffer.failed()) {
+        if let Some(track) = self.current.as_ref().filter(|t| t.buffer.failed() || t.session.demux_failed) {
             let skipped = track.buffer.dropped();
+            let message = if track.buffer.failed() {
+                track.buffer.error().unwrap_or("The connection dropped partway through this song.")
+            } else {
+                "This song has a damaged audio segment."
+            };
             self.current = None;
             if !skipped {
-                self.shared.fail("The connection dropped partway through this song.".into());
+                self.shared.fail(message.into());
             }
             return;
         }
@@ -269,7 +288,10 @@ impl Decoder {
     fn open_queued(&mut self) -> Option<Track> {
         let q = self.queued.take()?;
         match open(q.buffer.clone(), self.rate) {
-            Ok(session) => Some(Track { session, buffer: q.buffer, gain: q.gain, duration: q.duration, frames: 0 }),
+            Ok(session) => {
+                session.log_dash_format();
+                Some(Track { session, buffer: q.buffer, gain: q.gain, duration: q.duration, frames: 0 })
+            }
             Err(_) => None,
         }
     }
@@ -362,27 +384,48 @@ fn codecs() -> &'static CodecRegistry {
 
 fn open(buffer: Arc<StreamBuffer>, out_rate: u32) -> Result<Session, String> {
     let failed = buffer.clone();
-    let source = MediaSourceStream::new(Box::new(Reader::new(buffer)), MediaSourceStreamOptions::default());
+    let reader = Reader::new(buffer);
+    let probing = reader.probing.clone();
+    probing.store(true, Ordering::Release);
+    let source = MediaSourceStream::new(Box::new(reader), MediaSourceStreamOptions::default());
     let mut hint = Hint::new();
     hint.with_extension("m4a");
     let format = symphonia::default::get_probe().probe(&hint, source, FormatOptions::default(), MetadataOptions::default()).map_err(|_| {
         if failed.failed() {
-            "Couldn't download this song. Check your connection and try again.".to_string()
+            failed.error().unwrap_or("Couldn't download this song. Check your connection and try again.").to_string()
         } else {
             "This song's file looks damaged, so it can't play.".to_string()
         }
     })?;
+    probing.store(false, Ordering::Release);
     let track = format.default_track(TrackType::Audio).ok_or("This song has no sound in it.")?;
     let track_id = track.id;
+    let time_base = track.time_base;
     let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("This song has no sound in it.")?.clone();
-    let decoder = codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(|_| "This song comes in a format the app can't play yet.".to_string())?;
+    let is_eac3 = params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_EAC3;
+    let (decoder, joc, codec_name) = if is_eac3 {
+        let config = OpenJocConfig {
+            render_mode: RenderMode::Binaural,
+            speaker_layout: "7.1.4".to_owned(),
+            binaural: Some(BinauralConfig::builtin_generic("7.1.4")),
+            ..OpenJocConfig::default()
+        };
+        let session = OpenJocSession::new(config)
+            .map_err(|error| format!("Dolby Atmos renderer could not start: {error}"))?;
+        (None, Some(session), "DOLBY ATMOS (E-AC-3 JOC)".to_owned())
+    } else {
+        let decoder = codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
+            .map_err(|_| "This song comes in a format the app can't play yet.".to_string())?;
+        let name = decoder.codec_info().short_name.to_uppercase();
+        (Some(decoder), None, name)
+    };
     let in_rate = params.sample_rate.unwrap_or(44_100);
-    let channels = params.channels.as_ref().map(|c| c.count()).filter(|&n| n > 0);
+    let in_rate = if is_eac3 { 48_000 } else { in_rate };
+    let channels = if is_eac3 { Some(2) } else { params.channels.as_ref().map(|c| c.count()).filter(|&n| n > 0) };
     let meta = super::DecodedMeta {
-        codec: Some(decoder.codec_info().short_name.to_uppercase()),
-        sample_rate: params.sample_rate,
+        codec: Some(codec_name),
+        sample_rate: Some(in_rate),
         channels,
         bit_depth: params.bits_per_sample,
         resampled_from: (in_rate != out_rate).then_some(in_rate),
@@ -393,20 +436,61 @@ fn open(buffer: Arc<StreamBuffer>, out_rate: u32) -> Result<Session, String> {
     } else {
         Some(Fft::<f32>::new(in_rate as usize, out_rate as usize, CHUNK, 2, FixedSync::Input).map_err(|_| "Couldn't match the speaker's sample rate.".to_string())?)
     };
-    Ok(Session { format, decoder, track: track_id, meta, resampler, pending: Vec::new(), skip: 0, scratch: Vec::new() })
+    Ok(Session {
+        format, decoder, joc, track: track_id, meta, resampler, pending: Vec::new(),
+        skip: 0, scratch: Vec::new(), dash_source: failed.fragmented().then_some((failed, out_rate)),
+        time_base, input_rate: in_rate, demux_failed: false,
+    })
 }
 
 impl Session {
-    fn seek(&mut self, seconds: f64) {
-        let Some(time) = Time::try_from_secs_f64(seconds.max(0.0)) else { return };
-        if let Ok(seeked) = self.format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track) }) {
-            self.skip = seeked.required_ts.get().saturating_sub(seeked.actual_ts.get()) as u64;
+    fn log_dash_format(&self) {
+        if self.dash_source.is_some() {
+            crate::diag::log(&format!(
+                "DASH decoder opened {} at {} Hz, bit depth {:?}",
+                self.meta.codec.as_deref().unwrap_or("unknown codec"),
+                self.input_rate,
+                self.meta.bit_depth,
+            ));
         }
-        self.decoder.reset();
+    }
+
+    fn seek(&mut self, seconds: f64) -> bool {
+        if let Some((buffer, out_rate)) = &self.dash_source {
+            // Start the fragment scan at the initialization segment again.
+            // Symphonia's MP4 iterator cannot reliably revisit fragments after EOF.
+            let Ok(mut session) = open(buffer.clone(), *out_rate) else { return false };
+            if !session.seek_in_place(seconds) {
+                return false;
+            }
+            *self = session;
+            return true;
+        }
+        self.seek_in_place(seconds)
+    }
+
+    fn seek_in_place(&mut self, seconds: f64) -> bool {
+        let Some(time) = Time::try_from_secs_f64(seconds.max(0.0)) else { return false };
+        match self.format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track) }) {
+            Ok(seeked) => {
+                let ticks = seeked.required_ts.get().saturating_sub(seeked.actual_ts.get()).max(0);
+                self.skip = if self.dash_source.is_some() {
+                    self.time_base.and_then(|base| base.calc_time(Timestamp::new(ticks)))
+                        .map(|time| (time.as_secs_f64() * self.input_rate as f64).round() as u64)
+                        .unwrap_or(ticks as u64)
+                } else {
+                    ticks as u64
+                };
+            }
+            Err(_) if self.dash_source.is_some() => return false,
+            Err(_) => {}
+        }
+        if let Some(decoder) = &mut self.decoder { decoder.reset(); }
         self.pending.clear();
         if let Some(r) = &mut self.resampler {
             r.reset();
         }
+        true
     }
 
     // the next stretch of the song as interleaved stereo at the speaker's rate, or none at the end
@@ -414,13 +498,47 @@ impl Session {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) | Err(_) => return self.drain(),
+                Ok(None) => return self.drain(),
+                Err(_) => {
+                    if self.dash_source.is_some() {
+                        self.demux_failed = true;
+                        crate::diag::log("DASH demuxer could not read the next audio packet");
+                    }
+                    return self.drain();
+                }
             };
             if packet.track_id != self.track {
                 continue;
             }
             // a damaged packet is skipped rather than ending the song
-            let Ok(decoded) = self.decoder.decode(&packet) else { continue };
+            if let Some(joc) = &mut self.joc {
+                let result = joc.push_packet(OpenJocPacket {
+                    data: &packet.data,
+                    pts_samples: None,
+                    discontinuity: false,
+                    preroll: false,
+                });
+                if let Err(error) = result {
+                    crate::diag::log(&format!("Dolby Atmos access unit rejected: {error}"));
+                    continue;
+                }
+                match joc.receive_frame() {
+                    Some(frame) => {
+                        let mut stereo = frame.interleaved_f32;
+                        if self.skip > 0 {
+                            let drop = (self.skip as usize).min(stereo.len() / 2);
+                            stereo.drain(..drop * 2);
+                            self.skip -= drop as u64;
+                        }
+                        let out = self.resample(stereo, false);
+                        if !out.is_empty() { return Some(out); }
+                    }
+                    None => continue,
+                }
+                continue;
+            }
+            let Some(decoder) = &mut self.decoder else { continue };
+            let Ok(decoded) = decoder.decode(&packet) else { continue };
             let channels = decoded.spec().channels().count().max(1);
             self.scratch.clear();
             decoded.copy_to_vec_interleaved::<f32>(&mut self.scratch);
@@ -490,5 +608,46 @@ fn spread(stereo: &[f32], channels: usize, out: &mut Vec<f32>) {
                 out.extend(std::iter::repeat_n(0.0, channels - 2));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod dash_tests {
+    use super::*;
+
+    #[test]
+    fn fragmented_flac_starts_before_completion_and_seeks_both_ways() {
+        // One second of constant 0.25 PCM encoded as 24-bit, 96 kHz FLAC by FFmpeg.
+        let buffer = StreamBuffer::new();
+        buffer.mark_fragmented();
+        buffer.push(include_bytes!("../../tests/fixtures/dash-flac-start.mp4"));
+        let feeder = buffer.clone();
+        let (finish, wait) = std::sync::mpsc::channel();
+        let download = std::thread::spawn(move || {
+            let early = wait.recv_timeout(Duration::from_secs(5)).is_ok();
+            feeder.push(include_bytes!("../../tests/fixtures/dash-flac-end.m4s"));
+            feeder.finish(true);
+            early
+        });
+        let mut session = open(buffer, 96_000).unwrap();
+        assert_eq!(session.meta.sample_rate, Some(96_000));
+        assert_eq!(session.meta.bit_depth, Some(24));
+        let samples = session.next_stereo().unwrap();
+        assert!(samples.iter().all(|&sample| sample == 0.25));
+        let _ = finish.send(());
+        assert!(download.join().unwrap(), "decoder waited for the full track");
+        assert!(session.seek(0.75));
+        assert!(session.skip > 0);
+        let mut frames = 0;
+        while let Some(samples) = session.next_stereo() {
+            frames += samples.len() / 2;
+        }
+        assert_eq!(frames, 24_000);
+        assert!(session.seek(0.25));
+        let mut frames = 0;
+        while let Some(samples) = session.next_stereo() {
+            frames += samples.len() / 2;
+        }
+        assert_eq!(frames, 72_000);
     }
 }

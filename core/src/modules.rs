@@ -75,7 +75,15 @@ impl Module {
 
     // every setting's value (or its default), sent with each call
     fn params(&self) -> Vec<(String, String)> {
-        self.settings.iter().map(|s| (s.key.clone(), self.values.get(&s.key).cloned().unwrap_or_else(|| s.default.clone()))).collect()
+        let mut params: Vec<_> = self.settings.iter().map(|s| (s.key.clone(), self.values.get(&s.key).cloned().unwrap_or_else(|| s.default.clone()))).collect();
+        // Serein treats quality=DOLBY_ATMOS as an Atmos request, but an
+        // explicit atmos=off overrides that request on its stream endpoint.
+        if params.iter().any(|(key, value)| key == "quality" && value.eq_ignore_ascii_case("DOLBY_ATMOS")) {
+            if let Some((_, value)) = params.iter_mut().find(|(key, _)| key == "atmos") {
+                *value = "on".into();
+            }
+        }
+        params
     }
 
     fn url(&self, resource: &str, path: &str) -> Option<String> {
@@ -112,6 +120,10 @@ pub struct Found {
     pub url: String,
     pub module: String,
     pub format: String,
+    pub dash: bool,
+    pub prefer_atmos: bool,
+    pub sample_rate: Option<i64>,
+    pub bitrate: Option<i64>,
 }
 
 fn store_path(dir: &Path) -> PathBuf {
@@ -509,24 +521,47 @@ pub async fn find_stream(http: &reqwest::Client, module: &Module, track: &Track)
         artist_ok.then_some(t)
     }).next()?;
     let direct = best.get("streamURL").or_else(|| best.get("streamUrl")).and_then(Value::as_str).map(str::to_string);
-    let (url, format) = match direct {
-        Some(u) => (u, String::new()),
+    let stream = match direct {
+        Some(url) => {
+            let mut stream = best.clone();
+            stream["url"] = Value::String(url);
+            stream
+        }
         None => {
             let id = best.get("id").map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))?;
             let stream_url = module.url("stream", &format!("stream/{id}"))?;
-            let stream: Value = http.get(stream_url).query(&module.params()).timeout(ASK_TIMEOUT).send().await.ok()?.json().await.ok()?;
-            if stream.get("encrypted").and_then(Value::as_bool) == Some(true) {
-                return None;
-            }
-            let format = stream.get("format").or_else(|| stream.get("codec")).and_then(Value::as_str).unwrap_or("").to_lowercase();
-            // segmented streams need a player this app doesn't have yet
-            if ["hls", "m3u8", "dash", "mpd"].iter().any(|f| format.contains(f)) {
-                return None;
-            }
-            (stream.get("url")?.as_str()?.to_string(), format)
+            http.get(stream_url).query(&module.params()).timeout(ASK_TIMEOUT).send().await.ok()?.json().await.ok()?
         }
     };
-    Some(Found { url, module: module.name.clone(), format })
+    let mut found = stream_found(&module.name, &stream)?;
+    found.prefer_atmos = module.values.get("quality").is_some_and(|value| value.eq_ignore_ascii_case("DOLBY_ATMOS"));
+    Some(found)
+}
+
+fn stream_found(module: &str, stream: &Value) -> Option<Found> {
+    let url = stream.get("url")?.as_str()?.to_string();
+    let format = stream.get("format").or_else(|| stream.get("codec")).and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let manifest = stream.get("manifest").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let mime = stream.get("mimeType").and_then(Value::as_str).unwrap_or("");
+    let dash = manifest == "dash" || manifest == "mpd"
+        || matches!(format.as_str(), "dash" | "mpd" | "application/dash+xml")
+        || mime.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("application/dash+xml"))
+        || url::Url::parse(&url).is_ok_and(|u| u.path().to_ascii_lowercase().ends_with(".mpd"));
+    if stream.get("encrypted").and_then(Value::as_bool) == Some(true)
+        || [manifest.as_str(), format.as_str()].iter().any(|label| label.contains("hls") || label.contains("m3u8"))
+    {
+        return None;
+    }
+    let format = if dash {
+        stream.get("codec").and_then(Value::as_str).unwrap_or("").to_lowercase()
+    } else {
+        format
+    };
+    Some(Found {
+        url, module: module.to_string(), format, dash, prefer_atmos: false,
+        sample_rate: stream.get("sampleRate").and_then(Value::as_i64).filter(|n| *n > 0),
+        bitrate: stream.get("bitrate").and_then(Value::as_f64).filter(|n| (1.0..=1_000_000_000.0).contains(n)).map(|n| n as i64),
+    })
 }
 
 fn norm(s: &str) -> String {
@@ -536,6 +571,46 @@ fn norm(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atmos_quality_overrides_conflicting_off_hint() {
+        let module = Module {
+            id: "test".into(), name: "Test".into(), version: "1".into(), description: "".into(), base: "https://example.test".into(),
+            author: None, icon: None, resources: vec!["search".into(), "stream".into()],
+            settings: vec![
+                Setting { key: "quality".into(), label: "Audio quality".into(), kind: "select".into(), default: "AUTO_LOSSLESS".into(), options: vec!["DOLBY_ATMOS".into()] },
+                Setting { key: "atmos".into(), label: "Dolby Atmos".into(), kind: "select".into(), default: "off".into(), options: vec!["off".into()] },
+            ],
+            values: BTreeMap::new(), endpoints: BTreeMap::new(), dir: None, shader: None, enabled: true, added_at: 0,
+        };
+        assert_eq!(module.params(), vec![("quality".into(), "AUTO_LOSSLESS".into()), ("atmos".into(), "off".into())]);
+        let module = Module { values: BTreeMap::from([("quality".into(), "DOLBY_ATMOS".into())]), ..module };
+        assert_eq!(module.params(), vec![("quality".into(), "DOLBY_ATMOS".into()), ("atmos".into(), "on".into())]);
+    }
+
+    #[test]
+    fn source_stream_transport_is_independent_of_codec_and_extension() {
+        let mut stream = serde_json::json!({
+            "url": "https://example.test/opaque",
+            "format": "flac",
+            "codec": "flac",
+            "manifest": "dash",
+            "sampleRate": 96000,
+        });
+        let found = stream_found("Module", &stream).unwrap();
+        assert!(found.dash);
+        assert_eq!(found.format, "flac");
+        assert_eq!(found.sample_rate, Some(96000));
+        stream["manifest"] = Value::String("none".into());
+        assert!(!stream_found("Module", &stream).unwrap().dash);
+        stream["url"] = Value::String("https://example.test/music.MPD?token=value".into());
+        assert!(stream_found("Module", &stream).unwrap().dash);
+        stream["encrypted"] = Value::Bool(true);
+        assert!(stream_found("Module", &stream).is_none());
+        stream["encrypted"] = Value::Bool(false);
+        stream["format"] = Value::String("hls".into());
+        assert!(stream_found("Module", &stream).is_none());
+    }
 
     fn make_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut zip = Vec::new();
