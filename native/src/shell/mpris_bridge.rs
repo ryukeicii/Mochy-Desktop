@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 use super::WindowRequest;
+use super::playback::{REPEAT_OFF, REPEAT_ONE};
 use super::Shell;
 use crate::mpris::{estimated_position_secs, MprisCommand, MprisLoop, MprisPlayback, MprisService, MprisSnapshot, MprisTrack};
 
@@ -68,7 +69,7 @@ impl Shell {
                 }
                 MprisCommand::SeekTo(pos) => self.seek(pos),
                 MprisCommand::SetLoop(mode) => {
-                    self.repeat = mode == MprisLoop::Track;
+                    self.repeat = if mode == MprisLoop::Track { REPEAT_ONE } else { REPEAT_OFF };
                     self.push_player_mirror(true);
                 }
                 MprisCommand::SetShuffle(on) => {
@@ -158,7 +159,7 @@ impl Shell {
             position_secs,
             measured_at: now,
             seek_seq: self.mpris.seek_seq,
-            loop_mode: if self.repeat { MprisLoop::Track } else { MprisLoop::None },
+            loop_mode: if self.repeat == REPEAT_ONE { MprisLoop::Track } else { MprisLoop::None },
             shuffle: self.shuffle,
             volume: self.player.volume() as f64,
             can_next: self.can_go_next(),
