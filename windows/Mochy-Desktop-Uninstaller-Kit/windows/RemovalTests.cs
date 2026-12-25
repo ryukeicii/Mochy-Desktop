@@ -9,8 +9,8 @@ class RemovalTests {
     static string path=Product.Root, data=Profiles.Root, app=Path.Combine(path,"Mochy.exe"), lib=Path.Combine(data,"Library.json");
     static void Expect(bool ok,string name){Console.WriteLine(name+" "+ok);if(!ok)throw new Exception(name);}
     static string Dump(object o){return new JavaScriptSerializer().Serialize(o);}
-    static void Setup(){
-        var result=new Engine{Progress=(a,b,c)=>{}}.Install(path,"es-419",true);
+    static void Setup(bool startup=false){
+        var result=new Engine{Progress=(a,b,c)=>{}}.Install(path,"es-419",true,startup);
         Expect(Dump(result).Contains("success"),"install");
     }
     static void Write(string lang){
@@ -29,7 +29,7 @@ class RemovalTests {
         if(!Build.TestId.StartsWith("MochyQA-")||Path.GetFileName(path)!=Build.TestId)return 2;
         Console.WriteLine(path);
         try{
-            Setup();Write("fr");
+            Setup(true);Write("fr");
             var music=Path.Combine(data,"Downloads","test.mp3");
             Directory.CreateDirectory(Path.GetDirectoryName(music));
             File.WriteAllText(music,"ID3");File.WriteAllText(Path.Combine(path,"mine.txt"),"private");
@@ -49,8 +49,8 @@ class RemovalTests {
             Expect(Run(false,false,true).Contains("cancelled")&&File.Exists(app),"cancel");
             using(File.Open(lib,FileMode.Open,FileAccess.Read,FileShare.None))Expect(Run(true).Contains("locked")&&File.Exists(app),"locked data");
             using(File.Open(app,FileMode.Open,FileAccess.Read,FileShare.None))Expect(Run(false).Contains("locked")&&File.Exists(app),"locked player");
-            Expect(Run(true,true).Contains("failed")&&File.Exists(app)&&Product.Location()==path&&File.Exists(lib)&&File.Exists(Product.Menu),"rollback");
-            Expect(Run(false).Contains("kept")&&File.Exists(cover)&&File.Exists(lib)&&File.Exists(Path.Combine(path,"mine.txt")),"preserve");
+            Expect(Run(true,true).Contains("failed")&&File.Exists(app)&&Product.Location()==path&&File.Exists(lib)&&File.Exists(Product.Menu)&&Product.HasStartup(app),"rollback");
+            Expect(Run(false).Contains("kept")&&!Product.HasStartup(app)&&File.Exists(cover)&&File.Exists(lib)&&File.Exists(Path.Combine(path,"mine.txt")),"preserve");
             File.Delete(Path.Combine(path,"mine.txt"));
             Setup();
             File.WriteAllText(lib,"ID3");
@@ -85,6 +85,7 @@ class RemovalTests {
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{
             Registry.CurrentUser.DeleteSubKey(Product.Key,false);
+            Registry.CurrentUser.DeleteSubKey(Product.RunKey,false);
             foreach(var dir in new[]{path,data})if(Directory.Exists(dir))Directory.Delete(dir,true);
         }
     }

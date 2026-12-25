@@ -1,11 +1,35 @@
-param([switch]$Test,[string]$Player)
+param(
+    [switch]$Test,
+    [string]$Player,
+    [string]$Version,
+    [string]$Output
+)
 $ErrorActionPreference='Stop'
 $kit=Split-Path $PSScriptRoot
 $sourceRoot=Split-Path $kit
 $root=Split-Path $sourceRoot
 if(!$Player){$Player="$root/native/target/release/mochy-native.exe"}
 $playerPath=(Resolve-Path $Player).Path
+
+# Default to native/Cargo.toml when no release tag version is passed, so local and CI builds stay in sync.
+if(!$Version){
+    $cargoToml=Get-Content "$root/native/Cargo.toml" -Raw
+    if($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"'){$Version=$Matches[1]}else{$Version='0.1.0'}
+}
+$Version=$Version.Trim().TrimStart('v','V')
+$verParts=@($Version -split '[^0-9]+' | Where-Object {$_ -ne ''})
+$asmParts=@(0,0,0,0)
+for($i=0;$i -lt [Math]::Min(4,$verParts.Count);$i++){$asmParts[$i]=[Math]::Min(65535,[int]$verParts[$i])}
+$assemblyVersion=($asmParts -join '.')
+
+$target=if($Output){
+    if([IO.Path]::IsPathRooted($Output)){$Output}else{Join-Path (Get-Location).Path $Output}
+}else{
+    "$root/dist/Mochy-Desktop-Setup-x64.exe"
+}
+
 Push-Location $PSScriptRoot
+$cleanup=@()
 try{
 $csc="$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 if(!(Test-Path sdk)){
@@ -14,9 +38,9 @@ if(!(Test-Path sdk)){
  Expand-Archive sdk.zip sdk
 }
 $id=if($Test){"MochyQA-"+[guid]::NewGuid().ToString('N')}else{''}
-$folder=if($Test){'qa-r8'}else{'dist'}
-if(!$Test){$folder="dist-"+[guid]::NewGuid().ToString("N")}
+$folder=if($Test){'qa-r8'}else{"dist-"+[guid]::NewGuid().ToString("N")}
 $out=(New-Item -ItemType Directory -Force $folder).FullName
+if(!$Test){$cleanup+=$out}
 $web=(New-Item -ItemType Directory -Force "$out/web").FullName
 $lib="sdk/lib/net462"
 foreach($dll in "$lib/Microsoft.Web.WebView2.Core.dll","$lib/Microsoft.Web.WebView2.WinForms.dll","sdk/runtimes/win-x64/native/WebView2Loader.dll"){
@@ -28,11 +52,12 @@ Copy-Item sdk/NOTICE.txt "$out/WebView2-NOTICE.txt"
 Copy-Item "$kit/assets","$kit/src" $web -Recurse -Force
 Copy-Item bridge.js $web
 (Get-Content "$kit/index.html" -Raw).Replace('<head>',('<head><meta http-equiv="Content-Security-Policy" content="default-src ''self''; object-src ''none''; base-uri ''none''; connect-src ''none''; frame-src ''none''; style-src ''self'' ''unsafe-inline''"><script src="bridge.js"></script>'))|Set-Content "$web/index.html" -Encoding utf8NoBOM
-(Get-Content "$kit/styles.css" -Raw)+"\n".Replace('\n',[Environment]::NewLine)+(Get-Content native.css -Raw)|Set-Content "$web/styles.css" -Encoding utf8NoBOM
+(Get-Content "$kit/styles.css" -Raw)+[Environment]::NewLine+(Get-Content native.css -Raw)|Set-Content "$web/styles.css" -Encoding utf8NoBOM
 if((Get-AuthenticodeSignature $playerPath).Status -ne "NotSigned"){throw "R8 requires an unsigned player"}
 $hash=(Get-FileHash $playerPath).Hash
 $length=(Get-Item $playerPath).Length
-"static class Build {public const string Hash=""$hash"",TestId=""$id"";public const long Length=$length;}"|Set-Content Build.cs
+$safeVer=$Version.Replace('\','\\').Replace('"','\"')
+"static class Build {public const string Hash=""$hash"",TestId=""$id"",Version=""$safeVer"",AssemblyVersion=""$assemblyVersion"";public const long Length=$length;}"|Set-Content Build.cs
 $src=[IO.File]::OpenRead($playerPath)
 $dst=[IO.File]::Create("$PWD/player.gz")
 $gz=[IO.Compression.GZipStream]::new($dst,[IO.Compression.CompressionLevel]::Fastest)
@@ -48,13 +73,20 @@ if($Test){
  & $csc @flags /target:exe "/out:$out/Tests.exe" @common Tests.cs
  if($LASTEXITCODE){throw 'Tests'}
 }else{
- [void][IO.Directory]::CreateDirectory("$root/dist")
- $target="$root/dist/Mochy-Desktop-Setup-x64.exe"
+ [void][IO.Directory]::CreateDirectory((Split-Path $target -Parent))
  $pack="$PWD/package-$([guid]::NewGuid()).zip"
+ $cleanup+=$pack
  [IO.Compression.ZipFile]::CreateFromDirectory($out,$pack,[IO.Compression.CompressionLevel]::NoCompression,$false)
- & $csc @flags "/out:$target" "/resource:$pack,package" Bootstrap.cs
+ & $csc @flags "/out:$target" "/resource:$pack,package" Bootstrap.cs Build.cs
  if($LASTEXITCODE){throw 'Bootstrap'}
  & "$PSScriptRoot/Verify-R8.ps1" -Installer $target -ExpectedPlayer $hash
  Get-FileHash $target|Format-List
 }
-}finally{Pop-Location}
+}finally{
+ if(!$Test){
+  foreach($item in $cleanup){if(Test-Path $item){Remove-Item $item -Recurse -Force -ErrorAction SilentlyContinue}}
+  Get-ChildItem "$PWD/remove-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+  foreach($temp in "player.gz","Remove.exe"){if(Test-Path "$PWD/$temp"){Remove-Item "$PWD/$temp" -Force -ErrorAction SilentlyContinue}}
+ }
+ Pop-Location
+}

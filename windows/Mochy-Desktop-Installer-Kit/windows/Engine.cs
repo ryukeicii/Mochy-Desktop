@@ -17,7 +17,7 @@ class Engine {
     }
     static Stream Resource(string name){return Assembly.GetExecutingAssembly().GetManifestResourceStream(name);}
     void Check(){if(Cancel)throw new OperationCanceledException();}
-    public object Install(string input,string language,bool desktop){
+    public object Install(string input,string language,bool desktop,bool startup=false){
         var undo=new Stack<Action>();
         string work=null;
         bool clean=true;
@@ -89,7 +89,7 @@ class Engine {
             if(!update)undo.Push(()=>Registry.CurrentUser.DeleteSubKey(Product.Key,false));
             using(var k=Registry.CurrentUser.CreateSubKey(Product.Key)){
                 var values=new Dictionary<string,string>{
-                    {"DisplayName","Mochy Desktop"},{"DisplayVersion","1.0.8"},{"DisplayIcon",app},
+                    {"DisplayName","Mochy Desktop"},{"DisplayVersion",Build.Version},{"DisplayIcon",app},
                     {"RemovalHash",Hash(Path.Combine(dir,"Uninstall.exe"))},{"LocaleHash",Hash(seed)},{"InstallLocation",dir},{"UninstallString","\""+Path.Combine(dir,"Uninstall.exe")+"\""}
                 };
                 foreach(var item in values){
@@ -98,6 +98,24 @@ class Engine {
                         if(prior==null)reg.DeleteValue(key,false);else reg.SetValue(key,prior);
                     }});
                     k.SetValue(key,item.Value);
+                }
+            }
+            // Only manage the per-user Run entry when opted in or when clearing our own prior registration.
+            string runCmd=Product.RunCommand(app);
+            using(var run=Registry.CurrentUser.CreateSubKey(Product.RunKey)){
+                object priorRun=run.GetValue(Product.RunName);
+                bool ownsRun=String.Equals(priorRun as string,runCmd,StringComparison.OrdinalIgnoreCase);
+                if(startup){
+                    undo.Push(()=>{using(var reg=Registry.CurrentUser.OpenSubKey(Product.RunKey,true)){
+                        if(reg==null)return;
+                        if(priorRun==null)reg.DeleteValue(Product.RunName,false);else reg.SetValue(Product.RunName,priorRun);
+                    }});
+                    run.SetValue(Product.RunName,runCmd);
+                }else if(ownsRun){
+                    undo.Push(()=>{using(var reg=Registry.CurrentUser.CreateSubKey(Product.RunKey)){
+                        reg.SetValue(Product.RunName,priorRun);
+                    }});
+                    run.DeleteValue(Product.RunName,false);
                 }
             }
             if(Hash(app)!=Build.Hash||Product.Location()!=dir||File.ReadAllText(seed)!=locale)throw new IOException("Verification");

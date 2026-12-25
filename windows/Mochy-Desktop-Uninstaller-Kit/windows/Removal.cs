@@ -122,8 +122,17 @@ sealed class Removal {
             if(Fail)throw new IOException("Rollback injection");
 #endif
             if(Product.Location()!=Dir)throw new InvalidDataException();
+            bool hadStartup=Product.HasStartup(App);
             Registry.CurrentUser.DeleteSubKey(Product.Key,true);
             committed=true;
+            // Clear our own Windows startup registration after commit so a pre-commit rollback leaves it intact.
+            if(hadStartup){
+                try{
+                    using(var run=Registry.CurrentUser.OpenSubKey(Product.RunKey,true)){
+                        if(run!=null)run.DeleteValue(Product.RunName,false);
+                    }
+                }catch{}
+            }
         }catch(OperationCanceledException){return new {status="cancelled",unchanged=true};}
         catch(Exception ex){
             int e=ex.HResult&65535;

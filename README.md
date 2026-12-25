@@ -43,7 +43,7 @@
 
 | Your computer | Download |
 |---|---|
-| **Windows 10 or 11** | `Mochy-<version>-win64.exe`, or `Mochy-<version>-windows-x64.zip` if you'd rather unzip it |
+| **Windows 10 or 11** | `Mochy-<version>-win64-setup.exe` (installer with Start menu & shortcuts), or portable `Mochy-<version>-win64.exe` / `Mochy-<version>-windows-x64.zip` |
 | **Old 32-bit Windows** | `Mochy-<version>-win32.exe` or `Mochy-<version>-windows-x86.zip` |
 | **Mac with Apple Silicon (M1 and newer)** | `Mochy-<version>-arm64.dmg` |
 | **Intel Mac** | `Mochy-<version>-x86_64.dmg`, or `Mochy-<version>-universal.dmg` which runs on both |
