@@ -50,10 +50,10 @@ test("unknown future setting is preserved rather than overwritten",async()=>{
 for(const {code} of SUPPORTED_LOCALES)test("installation flow and preference handoff: "+code,async()=>{
   const {session,r}=await ready(rig(),code);
   assert.equal(session.state.stage,"setup");assert.equal(session.state.locale,code);
-  session.setDesktopShortcut(false);session.setInstallDir("  chosen-path  ");
+  session.setDesktopShortcut(false);session.setLaunchOnStartup(true);session.setInstallDir("  chosen-path  ");
   assert.equal(await session.launch(),false);
   const p=session.start();assert.equal(session.state.stage,"progress");
-  assert.equal(r.current.req.locale,code);assert.equal(r.current.req.installDir,"chosen-path");assert.equal(r.current.req.desktopShortcut,false);
+  assert.equal(r.current.req.locale,code);assert.equal(r.current.req.installDir,"chosen-path");assert.equal(r.current.req.desktopShortcut,false);assert.equal(r.current.req.launchOnStartup,true);
   assert.equal(await session.start(),false);assert.equal(r.starts,1);
   r.current.onProgress({phase:"copy",percent:55,cancellable:true});assert.equal(session.state.percent,55);
   r.current.onProgress({phase:"copy",percent:30,cancellable:true});assert.equal(session.state.percent,55);
@@ -121,4 +121,21 @@ test("host adapter filters foreign operation progress and forwards cancellation"
 test("demo adapter never invokes native installation and can finish",async()=>{
   const s=new InstallerSession(createDemoAdapter({duration:1}));await s.initialize();s.setLocale("ko");s.continue();
   await s.start();assert.equal(s.state.stage,"finish");assert.equal(s.state.result.localeApplied,"ko");
+});
+test("folder picker updates installDir and defaults propagate version and launchOnStartup",async()=>{
+  let pickedFor=null;
+  const bridge={
+    getDefaults:async()=>({installDir:"C:\\Apps\\Mochy",desktopShortcut:true,launchOnStartup:true,version:"1.2.3"}),
+    chooseFolder:async current=>{pickedFor=current;return "D:\\Music\\Mochy"},
+    startInstall:async()=>({status:"cancelled",rolledBack:true}),
+    onProgress:()=>()=>{},cancelInstall:async()=>{},launchApp:async()=>{},closeInstaller:async()=>{}
+  };
+  const s=new InstallerSession(createHostAdapter(bridge));
+  await s.initialize();
+  assert.equal(s.state.version,"1.2.3");
+  assert.equal(s.state.launchOnStartup,true);
+  s.continue();
+  assert.equal(await s.chooseFolder(),"D:\\Music\\Mochy");
+  assert.equal(pickedFor,"C:\\Apps\\Mochy");
+  assert.equal(s.state.installDir,"D:\\Music\\Mochy");
 });

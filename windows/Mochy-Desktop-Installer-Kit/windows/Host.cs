@@ -35,8 +35,8 @@ partial class Host:Form {
         FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         float scale;using(var g=CreateGraphics())scale=g.DpiX/96;
-        ClientSize=new Size(Math.Min(area.Width,(int)(960*scale)),Math.Min(area.Height,(int)(561*scale)));
-        BackColor=Color.FromArgb(11,12,15);web.DefaultBackgroundColor=BackColor;
+        ClientSize=new Size(Math.Min(area.Width,(int)(960*scale)),Math.Min(area.Height,(int)(580*scale)));
+        BackColor=Color.FromArgb(0,0,0);web.DefaultBackgroundColor=BackColor;
         web.Dock=DockStyle.Fill;Controls.Add(web);
         FormClosing+=(s,e)=>{if(busy){e.Cancel=true;if(!engine.Commit)engine.Cancel=true;}};
         Shown+=Init;
@@ -105,18 +105,26 @@ partial class Host:Form {
             var data=req["data"];object result=null;
             switch(method){
                 case "defaults":
-                    result=new {installDir=Product.Location()??Product.Root,desktopShortcut=Product.Location()==null||File.Exists(Product.Desktop)};break;
+                    string existingDir=Product.Location();
+                    string existingApp=existingDir==null?null:Path.Combine(existingDir,"Mochy.exe");
+                    result=new {
+                        version=Build.Version,
+                        installDir=existingDir??Product.Root,
+                        desktopShortcut=existingDir==null||File.Exists(Product.Desktop),
+                        launchOnStartup=Product.HasStartup(existingApp)
+                    };break;
                 case "install":
                     if(busy||(engine!=null&&engine.Target!=null))throw new InvalidOperationException();
                     string op=data["operationId"],dir=data["installDir"],locale=data["locale"];
                     bool desktop=data["desktopShortcut"];
+                    bool startup=data.ContainsKey("launchOnStartup")&&(bool)data["launchOnStartup"];
                     if(op.Length>80)throw new InvalidDataException();
                     engine=new Engine{Operation=op};
                     engine.Progress=(phase,percent,cancellable)=>BeginInvoke(new Action(()=>Send(new {progress=new {operationId=op,phase,percent,cancellable}})));
                     busy=true;
                     try{
                         var completion=new TaskCompletionSource<object>();
-                        var worker=new Thread(()=>completion.SetResult(engine.Install(dir,locale,desktop)));
+                        var worker=new Thread(()=>completion.SetResult(engine.Install(dir,locale,desktop,startup)));
                         worker.SetApartmentState(ApartmentState.STA);worker.Start();
                         result=await completion.Task;
                     }finally{busy=false;}
@@ -134,6 +142,14 @@ partial class Host:Form {
                 case "folder":
                     if(busy)return;
                     using(var dialog=new FolderBrowserDialog()){
+                        string current=data!=null&&data.ContainsKey("current")?data["current"] as string:null;
+                        if(!String.IsNullOrWhiteSpace(current)){
+                            try{
+                                for(var probe=new DirectoryInfo(Path.GetFullPath(current));probe!=null;probe=probe.Parent){
+                                    if(probe.Exists){dialog.SelectedPath=probe.FullName;break;}
+                                }
+                            }catch{}
+                        }
                         if(dialog.ShowDialog(this)==DialogResult.OK)result=dialog.SelectedPath;
                     }break;
                 default:throw new InvalidOperationException();
